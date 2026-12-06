@@ -1,7 +1,7 @@
 #import <Foundation/Foundation.h>
 
 // Writes to the launcher log (latestlog.txt)
-#define ModManagerLog(fmt, ...) NSLog(@"[ModManager] " fmt, ##__VA_ARGS__)
+#define ModManagerLog(fmt, ...) do { NSLog(@"[ModManager] " fmt, ##__VA_ARGS__); } while (0)
 
 @interface InstalledModsManager : NSObject
 + (id)persistentObject:(id)object;
