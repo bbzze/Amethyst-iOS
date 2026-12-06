@@ -42,5 +42,5 @@ jobs:
         uses: actions/upload-artifact@main
         with:
           name: org.angelauramc.amethyst.slimmed-ios.ipa
-          path: artifacts/org.angelauramc.amethyst.slimmed-*-ios.ipa
+          path: artifacts/org.angelauramc.amethyst-*-ios.ipa
           if-no-files-found: error
