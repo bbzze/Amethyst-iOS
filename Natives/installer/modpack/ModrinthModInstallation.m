@@ -243,6 +243,7 @@ static NSDictionary *MIIdentity(NSDictionary *version, NSString *projectID) {
 
 - (void)installVersion:(NSDictionary *)version {
     if (self.busy || self.checking) return;
+    ModManagerLog(@"Installing %@ %@ [%@] into %@", version[@"name"] ?: self.projectID, version[@"version_number"] ?: @"", self.provider, self.modsDirectory);
     if (activeInstallation) { self.error = MIError(@"mods.install.busy"); [self changed]; return; }
     NSDictionary *file = [self.class fileForVersion:version extension:self.fileExtension];
     NSDictionary *hashes = [file[@"hashes"] isKindOfClass:NSDictionary.class] ? file[@"hashes"] : @{};
@@ -278,6 +279,8 @@ static NSDictionary *MIIdentity(NSDictionary *version, NSString *projectID) {
             if (!error && (data.length != [file[@"size"] unsignedLongLongValue] || ![MIHash(data) isEqual:hash.lowercaseString])) error = MIError(@"mods.install.hash_error");
             if (!error) [self commitData:data file:file error:&error];
             dispatch_async(dispatch_get_main_queue(), ^{
+                if (error) ModManagerLog(@"Install of %@ failed: %@", file[@"filename"], error.localizedDescription);
+                else ModManagerLog(@"Installed %@", file[@"filename"]);
                 self.busy = NO;
                 self.verifying = NO;
                 self.task = nil;
@@ -300,18 +303,25 @@ static NSDictionary *MIIdentity(NSDictionary *version, NSString *projectID) {
 }
 - (void)installVersion:(NSDictionary *)version resolvingDependenciesWithFilters:(NSDictionary *)filters {
     if (![self.fileExtension isEqual:@"jar"]) { [self installVersion:version]; return; }
-    [self startDependencyOperation:version filters:filters];
+    [self startDependencyOperation:version filters:filters batch:nil label:nil];
 }
-- (void)resolveDependenciesWithFilters:(NSDictionary *)filters { [self startDependencyOperation:nil filters:filters]; }
+- (void)resolveDependenciesWithFilters:(NSDictionary *)filters { [self startDependencyOperation:nil filters:filters batch:nil label:nil]; }
+- (void)updateVersions:(NSArray *)requests label:(NSString *)label filters:(NSDictionary *)filters {
+    if (requests.count) [self startDependencyOperation:nil filters:filters batch:requests label:label];
+}
 - (void)enableVersion:(NSDictionary *)version resolvingDependenciesWithFilters:(NSDictionary *)filters {
     NSMutableDictionary *context = filters.mutableCopy; context[@"enableRequested"] = @YES;
-    [self startDependencyOperation:version filters:context];
+    [self startDependencyOperation:version filters:context batch:nil label:nil];
 }
-- (void)startDependencyOperation:(NSDictionary *)version filters:(NSDictionary *)filters {
+- (void)startDependencyOperation:(NSDictionary *)version filters:(NSDictionary *)filters batch:(NSArray *)batch label:(NSString *)label {
     if (self.busy || self.checking) return;
-    if (activeInstallation) { self.error = MIError(@"mods.install.busy"); [self changed]; return; }
+    if (activeInstallation) { ModManagerLog(@"Ignored a new mod operation because another one is still running"); self.error = MIError(@"mods.install.busy"); [self changed]; return; }
+    if (batch.count) {
+        ModManagerLog(@"Update all started: %lu mod(s)", (unsigned long)batch.count);
+        for (NSDictionary *item in batch) ModManagerLog(@"  - %@ -> %@", item[@"title"] ?: item[@"version"][@"project_id"], item[@"version"][@"version_number"] ?: item[@"version"][@"name"]);
+    } else ModManagerLog(@"%@ started: %@ [%@]", version ? ([filters[@"enableRequested"] boolValue] ? @"Enable" : @"Install") : @"Dependency check", version ? (version[@"name"] ?: version[@"version_number"] ?: version[@"id"]) : @"all enabled mods", self.provider);
     self.busy = YES; self.checking = YES; self.verifying = NO; self.error = nil;
-    self.installingVersion = version ?: @{@"version_number": NSLocalizedString(@"mods.installed.dependencies", nil)};
+    self.installingVersion = version ?: @{@"version_number": label ?: NSLocalizedString(@"mods.installed.dependencies", nil)};
     self.progress = [NSProgress progressWithTotalUnitCount:0]; activeInstallation = self;
     [NSNotificationCenter.defaultCenter postNotificationName:ModrinthModInstallStateDidChangeNotification object:self]; [self changed];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -321,10 +331,22 @@ static NSDictionary *MIIdentity(NSDictionary *version, NSString *projectID) {
         for (NSDictionary *entry in entries) if ([entry[@"version"][@"project_id"] isEqual:self.projectID] && [entry[@"provider"] isEqual:self.provider]) disabled |= ![entry[@"enabled"] boolValue];
         if ([filters[@"enableRequested"] boolValue]) disabled = NO;
         NSArray *requested = version ? @[@{@"version":version, @"provider":self.provider, @"disabled":@(disabled)}] : @[];
+        if (batch.count) {
+            // A disabled mod stays disabled when it is updated.
+            NSMutableArray *list = [NSMutableArray new];
+            for (NSDictionary *item in batch) {
+                NSString *itemProvider = item[@"provider"] ?: self.provider, *itemProject = item[@"version"][@"project_id"];
+                BOOL itemDisabled = NO;
+                for (NSDictionary *entry in entries) if ([entry[@"version"][@"project_id"] isEqual:itemProject] && [entry[@"provider"] isEqual:itemProvider]) itemDisabled |= ![entry[@"enabled"] boolValue];
+                [list addObject:@{@"version":item[@"version"], @"provider":itemProvider, @"disabled":@(itemDisabled)}];
+            }
+            requested = list;
+        }
         NSArray *plan = entries ? [InstalledModsManager planForEntries:entries requested:requested filters:filters error:&error] : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             self.checking = NO;
             if (error || self.progress.cancelled) { [self finishDependencyOperation:error ?: [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]]; return; }
+            ModManagerLog(@"Dependency resolution finished: %lu file(s) to download or re-enable", (unsigned long)plan.count);
             self.dependencyPlan = plan; self.dependencyIndex = 0; self.dependencyPayloads = [NSMutableDictionary new];
             self.dependencyStage = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"amethyst-mod-download-" stringByAppendingString:NSUUID.UUID.UUIDString]];
             NSError *stageError;
@@ -338,6 +360,7 @@ static NSDictionary *MIIdentity(NSDictionary *version, NSString *projectID) {
 - (void)downloadNextDependency {
     if (self.progress.cancelled) { [self finishDependencyOperation:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]]; return; }
     if (self.dependencyIndex == self.dependencyPlan.count) {
+        ModManagerLog(@"All files ready, verifying and committing %lu change(s)", (unsigned long)self.dependencyPlan.count);
         self.verifying = YES; [self changed];
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             NSError *error;
@@ -357,10 +380,12 @@ static NSDictionary *MIIdentity(NSDictionary *version, NSString *projectID) {
         if (data.length == [file[@"size"] unsignedLongLongValue] && [MIHash(data) isEqual:hash.lowercaseString]) {
             NSError *stageError; NSString *path = [self.dependencyStage stringByAppendingPathComponent:hash];
             if (![data writeToFile:path options:NSDataWritingAtomic error:&stageError]) { [self finishDependencyOperation:stageError]; return; }
+            ModManagerLog(@"Re-using existing file %@ (no download needed)", entry[@"filename"]);
             self.dependencyPayloads[hash] = path; self.progress.completedUnitCount += data.length; self.dependencyIndex++;
             [self downloadNextDependency]; return;
         }
     }
+    ModManagerLog(@"Downloading %@ (%lld bytes)", file[@"filename"], [file[@"size"] longLongValue]);
     self.installingVersion = version; [self changed];
     int64_t completed = self.progress.completedUnitCount;
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
@@ -384,6 +409,9 @@ static NSDictionary *MIIdentity(NSDictionary *version, NSString *projectID) {
     [self.task resume];
 }
 - (void)finishDependencyOperation:(NSError *)error {
+    if (!error) ModManagerLog(@"Mod operation finished successfully");
+    else if ([error.domain isEqual:NSURLErrorDomain] && error.code == NSURLErrorCancelled) ModManagerLog(@"Mod operation was cancelled");
+    else ModManagerLog(@"Mod operation failed: %@", error.localizedDescription);
     self.busy = NO; self.checking = NO; self.verifying = NO; self.task = nil; self.error = error;
     self.dependencyPayloads = nil; self.dependencyPlan = nil;
     if (self.dependencyStage) [NSFileManager.defaultManager removeItemAtPath:self.dependencyStage error:nil];
@@ -392,5 +420,5 @@ static NSDictionary *MIIdentity(NSDictionary *version, NSString *projectID) {
     [NSNotificationCenter.defaultCenter postNotificationName:ModrinthModInstallStateDidChangeNotification object:self]; [self changed];
     if (!error) [self inspectWithVersions:@[]];
 }
-- (void)cancel { [self.progress cancel]; [self.task cancel]; }
+- (void)cancel { ModManagerLog(@"Cancel requested for the current mod operation"); [self.progress cancel]; [self.task cancel]; }
 @end
