@@ -49,6 +49,15 @@ static NSDictionary *IMInstalledVersion(NSArray *entries, NSString *provider, NS
     if (best && !best[@"dependencies"]) best = [IMAPI(provider) versionForID:best[@"id"] projectID:project] ?: best;
     return best;
 }
+// YES only when the project has versions but none for this loader (e.g. a Forge-only mod listed as a
+// requirement of a Fabric mod). Such a dependency can never be installed, so it must not block everything else.
+static BOOL IMNeverSupportsLoader(ModpackAPI *api, NSString *project, NSString *loader) {
+    if (!loader.length) return NO;
+    NSArray *all = [api versionsForProject:project filters:@{}];
+    if (!all.count) return NO;
+    for (NSDictionary *version in all) for (id value in [version[@"loaders"] isKindOfClass:NSArray.class] ? version[@"loaders"] : @[]) if ([[IMString(value) lowercaseString] isEqual:loader.lowercaseString]) return NO;
+    return YES;
+}
 static NSString *IMVersionLabel(NSDictionary *version) {
     NSString *number = IMString(version[@"version_number"]), *name = IMString(version[@"name"]);
     return number.length ? number : name.length ? name : IMString(version[@"id"]);
@@ -254,6 +263,10 @@ static void IMApplyStatus(NSMutableDictionary *row, NSDictionary *status) {
                     NSArray *versions = [[ModrinthSearchFilters versions:[api versionsForProject:project filters:filters] matchingFilters:filters] sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"date_published" ascending:NO]]];
                     for (NSDictionary *value in versions) if (![value[@"downloadUnavailable"] boolValue] && [ModrinthModInstallation jarFileForVersion:value]) { candidate = value; break; }
                 }
+            }
+            if (!candidate && IMNeverSupportsLoader(api, project, IMString(filters[@"loader"]))) {
+                ModManagerLog(@"Skipping dependency %@: %@ lists it as required, but it has no %@ version at all, so it can't apply to this profile", nameFor(provider, project), nameFor(provider, IMString(version[@"project_id"])), filters[@"loader"]);
+                continue;
             }
             if (!candidate || ![candidate[@"project_id"] isEqual:project] || ![ModrinthSearchFilters versions:@[candidate] matchingFilters:filters].count) { if (error) *error = api.lastError ?: IMError(@"mods.installed.unresolved", nameFor(provider, project)); return nil; }
             if (pins[depKey] && ![pins[depKey] isEqual:candidate[@"id"]]) { if (error) *error = IMError(@"mods.installed.conflict", nameFor(provider, project)); return nil; }
