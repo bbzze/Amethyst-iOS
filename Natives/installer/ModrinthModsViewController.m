@@ -497,6 +497,10 @@ static NSString *MRCategorySymbol(NSString *category) {
 @property(nonatomic) NSError *installedError;
 @property(nonatomic) NSUInteger installedGeneration;
 @property(nonatomic) ModrinthModInstallation *installedOperation;
+// Update-check results are remembered per profile so that toggling, removing or adding a mod doesn't hit the network.
+@property(nonatomic) NSDictionary *installedCatalog;
+@property(nonatomic) BOOL installedChecked;
+@property(nonatomic) NSArray *checkingContext;
 
 @end
 
@@ -548,7 +552,7 @@ static NSString *MRCategorySymbol(NSString *category) {
     [super viewWillAppear:animated];
     [self refreshProfile];
     [self refreshProviderAvailability];
-    if (self.isInstalledMode && !self.installedOperation.busy) [self refreshInstalled:YES];
+    if (self.isInstalledMode && !self.installedOperation.busy) [self refreshInstalledAutomatically];
 }
 - (void)dealloc {
     [NSNotificationCenter.defaultCenter removeObserver:self];
@@ -567,6 +571,9 @@ static NSString *MRCategorySymbol(NSString *category) {
     if ([signature isEqual:self.profileSignature]) return;
     if (self.installedOperation.busy) [self.installedOperation cancel];
     self.installedGeneration++; self.installedEntries = nil;
+    // A different profile (or Minecraft version/loader) invalidates the remembered update status.
+    self.installedCatalog = nil; self.installedChecked = NO;
+    ModManagerLog(@"Mod manager profile changed to \"%@\"", profiles.selectedProfileName ?: @"");
     self.profileSignature = signature;
     self.profileName = profiles.selectedProfileName ?: @"";
     self.profileDefaults = defaults;
@@ -593,7 +600,7 @@ static NSString *MRCategorySymbol(NSString *category) {
 - (void)providerChanged:(UISegmentedControl *)sender {
     [self.searchBar resignFirstResponder];
     if (sender.selectedSegmentIndex == 1 && ![CurseForgeAPI isConfigured]) { sender.selectedSegmentIndex = 0; }
-    if (self.isInstalledMode) { self.requestGeneration++; [self updateSearchPlaceholder]; [self refreshInstalled:YES]; return; }
+    if (self.isInstalledMode) { self.requestGeneration++; [self updateSearchPlaceholder]; [self refreshInstalledAutomatically]; return; }
     self.provider = sender.selectedSegmentIndex == 1 ? @"curseforge" : @"modrinth";
     self.categoryCatalog = nil;
     self.filters[@"categories"] = @[];
@@ -656,7 +663,7 @@ static NSString *MRCategorySymbol(NSString *category) {
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 2; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (self.isInstalledMode) return section == 0 ? (self.installedOperation.busy ? 1 : 2) : MAX(1, self.visibleInstalledEntries.count);
+    if (self.isInstalledMode) return section == 0 ? (self.installedOperation.busy ? 1 : 2 + (self.updatableInstalled.count > 0)) : MAX(1, self.visibleInstalledEntries.count);
     if (section == 0) return [self.contentType isEqual:@"mod"] ? 5 : 4;
     return self.results.count + ((self.loading || self.searchError || !self.results.count || !self.reachedLastPage) ? 1 : 0);
 }
@@ -739,23 +746,49 @@ static NSString *MRCategorySymbol(NSString *category) {
         return [entry[@"filename"] localizedCaseInsensitiveContainsString:query] || [entry[@"project"][@"title"] localizedCaseInsensitiveContainsString:query];
     }]];
 }
-- (void)refreshInstalled:(BOOL)updates {
+- (BOOL)installedCheckRunning { return self.checkingContext && [self.checkingContext isEqual:self.profileSignature]; }
+// Update checks use the network, so they run once per profile (first time the list is shown)
+// and after that only when the user taps "Check for updates".
+- (void)refreshInstalledAutomatically {
+    [self refreshInstalled:!self.installedChecked && !self.installedCheckRunning];
+}
+// check == YES: identify files and ask the servers about updates. check == NO: only rescan the folder
+// and re-apply the update status that was remembered from the last check.
+- (void)refreshInstalled:(BOOL)check {
     NSUInteger generation = ++self.installedGeneration;
     NSString *directory = self.installedDirectory; NSArray *context = self.profileSignature;
-    NSDictionary *filters = self.profileDefaults;
+    NSDictionary *filters = self.profileDefaults, *cached = self.installedCatalog;
+    if (check) { self.checkingContext = context; ModManagerLog(@"Refreshing installed mods and checking for updates (profile \"%@\")", self.profileName); }
+    else ModManagerLog(@"Refreshing installed mods from disk, update status taken from the last check (profile \"%@\")", self.profileName);
     self.installedLoading = YES; self.installedError = nil; [self.tableView reloadData];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSError *error;
-        NSArray *entries = [InstalledModsManager entriesInDirectory:directory identify:updates error:&error];
+        NSArray *entries = [InstalledModsManager entriesInDirectory:directory identify:check error:&error];
+        if (!check) {
+            if (entries) entries = [InstalledModsManager applyUpdateCatalog:cached toEntries:entries];
+            else ModManagerLog(@"Could not read the mods folder: %@", error.localizedDescription);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (generation != self.installedGeneration || ![context isEqual:self.profileSignature]) return;
+                self.installedEntries = entries; self.installedError = error;
+                self.installedLoading = self.installedCheckRunning; [self.tableView reloadData];
+            });
+            return;
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (generation != self.installedGeneration || ![context isEqual:self.profileSignature]) return;
             self.installedEntries = entries; self.installedError = error;
-            self.installedLoading = updates && !error; [self.tableView reloadData];
+            self.installedLoading = !error; [self.tableView reloadData];
         });
-        if (updates && entries) entries = [InstalledModsManager checkUpdates:entries filters:filters];
+        NSDictionary *catalog;
+        NSArray *checked = entries ? [InstalledModsManager checkUpdates:entries filters:filters catalog:&catalog] : nil;
+        if (!entries) ModManagerLog(@"Could not read the mods folder: %@", error.localizedDescription);
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (generation != self.installedGeneration || ![context isEqual:self.profileSignature]) return;
-            self.installedEntries = entries; self.installedError = error; self.installedLoading = NO; [self.tableView reloadData];
+            if ([self.checkingContext isEqual:context]) self.checkingContext = nil;
+            if (![context isEqual:self.profileSignature]) return;
+            if (catalog) { self.installedCatalog = catalog; self.installedChecked = YES; }
+            // A newer refresh started while the check was running: redo it locally so it picks up the fresh status.
+            if (generation != self.installedGeneration) { [self refreshInstalled:NO]; return; }
+            self.installedEntries = checked; self.installedError = error; self.installedLoading = NO; [self.tableView reloadData];
         });
     });
 }
@@ -770,7 +803,8 @@ static NSString *MRCategorySymbol(NSString *category) {
             UIButton *cancel = [UIButton buttonWithType:UIButtonTypeSystem]; [cancel setTitle:localize(@"mods.install.cancel", nil) forState:UIControlStateNormal]; [cancel sizeToFit]; cancel.enabled = !self.installedOperation.verifying;
             [cancel addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) { [self.installedOperation cancel]; }] forControlEvents:UIControlEventTouchUpInside]; cell.accessoryView = cancel;
         } else {
-            cell.textLabel.text = localize(indexPath.row == 0 ? @"mods.installed.check_updates" : @"mods.installed.dependencies", nil);
+            BOOL updateRow = indexPath.row == 1 && self.updatableInstalled.count > 0;
+            cell.textLabel.text = indexPath.row == 0 ? localize(@"mods.installed.check_updates", nil) : updateRow ? [NSString stringWithFormat:localize(@"mods.installed.update_all", nil), (int)self.updatableInstalled.count] : localize(@"mods.installed.dependencies", nil);
             cell.detailTextLabel.text = indexPath.row == 0 && self.installedLoading ? localize(@"mods.loading", nil) : nil;
             cell.textLabel.textColor = [ModrinthModInstallation isInstalling] || self.installedLoading ? UIColor.secondaryLabelColor : self.view.tintColor;
         }
@@ -793,8 +827,27 @@ static NSString *MRCategorySymbol(NSString *category) {
     mod.accessibilityIdentifier = [@"installed-" stringByAppendingString:entry[@"filename"]];
     return mod;
 }
-- (void)runInstalledVersion:(NSDictionary *)version entry:(NSDictionary *)entry enable:(BOOL)enable {
+// One request per project that has a newer version. Uses every installed mod, not just the ones matching the search box.
+- (NSArray *)updatableInstalled {
+    NSMutableDictionary *byProject = [NSMutableDictionary new];
+    for (NSDictionary *entry in self.installedEntries) {
+        NSDictionary *update = entry[@"update"], *version = entry[@"version"];
+        if (!update || !version) continue;
+        NSString *provider = entry[@"provider"] ?: @"modrinth", *key = [NSString stringWithFormat:@"%@:%@", provider, version[@"project_id"]];
+        if (!byProject[key]) byProject[key] = @{@"version":update, @"provider":provider, @"title":entry[@"project"][@"title"] ?: entry[@"filename"]};
+    }
+    return [byProject.allValues sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"title" ascending:YES selector:@selector(caseInsensitiveCompare:)]]];
+}
+- (void)updateAllInstalled {
     if ([ModrinthModInstallation isInstalling] || self.installedLoading) return;
+    NSArray *requests = self.updatableInstalled;
+    if (!requests.count) return;
+    ModManagerLog(@"User tapped Update all (%lu mod(s))", (unsigned long)requests.count);
+    ModrinthModInstallation *operation = [self prepareInstalledOperationForEntry:nil];
+    NSString *label = [NSString stringWithFormat:localize(@"mods.installed.update_all", nil), (int)requests.count];
+    [operation updateVersions:requests label:label filters:self.profileDefaults];
+}
+- (ModrinthModInstallation *)prepareInstalledOperationForEntry:(NSDictionary *)entry {
     NSString *directory = self.installedDirectory; NSArray *context = self.profileSignature;
     self.installedOperation = [ModrinthModInstallation installationForDirectory:directory projectID:entry[@"version"][@"project_id"] ?: @"" provider:entry[@"provider"] ?: @"modrinth"];
     __weak typeof(self) weakSelf = self;
@@ -805,9 +858,17 @@ static NSString *MRCategorySymbol(NSString *category) {
         if (wasBusy && !self.installedOperation.busy && !self.installedOperation.checking) {
             wasBusy = NO;
             if (self.installedOperation.error) [self showInstalledError:self.installedOperation.error];
-            [self refreshInstalled:YES];
+            [self refreshInstalled:NO];
         } else if (self.isInstalledMode) [self.tableView reloadData];
     };
+    return self.installedOperation;
+}
+- (void)runInstalledVersion:(NSDictionary *)version entry:(NSDictionary *)entry enable:(BOOL)enable {
+    if ([ModrinthModInstallation isInstalling] || self.installedLoading) return;
+    if (!version) ModManagerLog(@"User asked to check/install missing dependencies");
+    else if (enable) ModManagerLog(@"User asked to enable %@ %@", entry[@"project"][@"title"] ?: entry[@"filename"], version[@"version_number"] ?: version[@"name"] ?: @"");
+    else ModManagerLog(@"User asked to install/update %@ to %@", entry[@"project"][@"title"] ?: entry[@"filename"], version[@"version_number"] ?: version[@"name"] ?: @"");
+    [self prepareInstalledOperationForEntry:entry];
     if (!version) [self.installedOperation resolveDependenciesWithFilters:self.profileDefaults];
     else if (enable) [self.installedOperation enableVersion:version resolvingDependenciesWithFilters:self.profileDefaults];
     else [self.installedOperation installVersion:version resolvingDependenciesWithFilters:self.profileDefaults];
@@ -819,6 +880,7 @@ static NSString *MRCategorySymbol(NSString *category) {
 }
 - (void)changeInstalledEntry:(NSDictionary *)entry remove:(BOOL)remove {
     NSString *directory = self.installedDirectory; NSArray *context = self.profileSignature;
+    ModManagerLog(@"User chose to %@ %@", remove ? @"remove" : ([entry[@"enabled"] boolValue] ? @"disable" : @"enable"), entry[@"project"][@"title"] ?: entry[@"filename"]);
     self.installedLoading = YES; [self.tableView reloadData];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSError *error;
@@ -826,15 +888,18 @@ static NSString *MRCategorySymbol(NSString *category) {
         else [InstalledModsManager setEntry:entry enabled:![entry[@"enabled"] boolValue] directory:directory error:&error];
         dispatch_async(dispatch_get_main_queue(), ^{
             if (![context isEqual:self.profileSignature]) return;
-            self.installedLoading = NO; if (error) [self showInstalledError:error]; [self refreshInstalled:YES];
+            self.installedLoading = NO; if (error) [self showInstalledError:error]; [self refreshInstalled:NO];
         });
     });
 }
 - (void)selectInstalled:(NSIndexPath *)indexPath {
     if ([ModrinthModInstallation isInstalling] || self.installedLoading) return;
-    if (indexPath.section == 0) { if (indexPath.row == 0) [self refreshInstalled:YES]; else [self runInstalledVersion:nil entry:nil enable:NO]; return; }
+    if (indexPath.section == 0) { if (indexPath.row == 0) { ModManagerLog(@"User tapped Check for updates"); [self refreshInstalled:YES]; }
+        else if (indexPath.row == 1 && self.updatableInstalled.count) [self updateAllInstalled];
+        else [self runInstalledVersion:nil entry:nil enable:NO];
+        return; }
     NSArray *entries = self.visibleInstalledEntries;
-    if (!entries.count) { if (self.installedError) [self refreshInstalled:YES]; return; }
+    if (!entries.count) { if (self.installedError) [self refreshInstalledAutomatically]; return; }
     NSDictionary *entry = entries[indexPath.row];
     UIAlertController *menu = [UIAlertController alertControllerWithTitle:entry[@"project"][@"title"] ?: entry[@"filename"] message:entry[@"filename"] preferredStyle:UIAlertControllerStyleActionSheet];
     [menu addAction:[UIAlertAction actionWithTitle:localize([entry[@"enabled"] boolValue] ? @"mods.installed.disable" : entry[@"version"] ? @"mods.installed.enable" : @"mods.installed.enable_file", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
