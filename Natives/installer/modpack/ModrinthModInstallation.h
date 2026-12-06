@@ -26,5 +26,7 @@ FOUNDATION_EXPORT NSNotificationName const ModrinthModInstallStateDidChangeNotif
 - (void)installVersion:(NSDictionary *)version resolvingDependenciesWithFilters:(NSDictionary *)filters;
 - (void)enableVersion:(NSDictionary *)version resolvingDependenciesWithFilters:(NSDictionary *)filters;
 - (void)resolveDependenciesWithFilters:(NSDictionary *)filters;
+// Updates several mods in one all-or-nothing change. Each request is @{@"version", @"provider", @"title"}.
+- (void)updateVersions:(NSArray<NSDictionary *> *)requests label:(NSString *)label filters:(NSDictionary *)filters;
 - (void)cancel;
 @end
