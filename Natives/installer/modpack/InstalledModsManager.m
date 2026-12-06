@@ -18,6 +18,7 @@ static NSData *IMPayload(id value) { return [value isKindOfClass:NSData.class] ?
 static NSError *IMError(NSString *key, NSString *detail) {
     NSString *message = NSLocalizedString(key, nil);
     if (detail.length) message = [message stringByAppendingFormat:@"\n%@", detail];
+    ModManagerLog(@"Error (%@): %@", key, detail.length ? detail : @"-");
     return [NSError errorWithDomain:@"InstalledMods" code:1 userInfo:@{NSLocalizedDescriptionKey:message}];
 }
 static ModpackAPI *IMAPI(NSString *provider) { return [provider isEqual:@"curseforge"] ? [CurseForgeAPI new] : [ModrinthAPI new]; }
@@ -30,6 +31,37 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
         return NO;
     }
     return YES;
+}
+
+// A version counts as newer only when both dates are known, so an unknown date never triggers a swap.
+static BOOL IMVersionNewer(NSDictionary *a, NSDictionary *b) {
+    NSString *da = IMString(a[@"date_published"]), *db = IMString(b[@"date_published"]);
+    return da.length && db.length && [da compare:db] == NSOrderedDescending;
+}
+// Newest version of a project that already sits in the mods folder (enabled or disabled).
+static NSDictionary *IMInstalledVersion(NSArray *entries, NSString *provider, NSString *project) {
+    NSDictionary *best;
+    for (NSDictionary *entry in entries) {
+        NSDictionary *version = entry[@"version"];
+        if (![entry[@"provider"] isEqual:provider] || ![IMString(version[@"project_id"]) isEqual:project]) continue;
+        if (!best || IMVersionNewer(version, best)) best = version;
+    }
+    if (best && !best[@"dependencies"]) best = [IMAPI(provider) versionForID:best[@"id"] projectID:project] ?: best;
+    return best;
+}
+static NSString *IMVersionLabel(NSDictionary *version) {
+    NSString *number = IMString(version[@"version_number"]), *name = IMString(version[@"name"]);
+    return number.length ? number : name.length ? name : IMString(version[@"id"]);
+}
+// Fills the update-related fields of a row from one cached or fresh per-project status.
+static void IMApplyStatus(NSMutableDictionary *row, NSDictionary *status) {
+    NSString *message = IMString(status[@"error"]);
+    if (message.length) row[@"updateError"] = message;
+    row[@"updatesChecked"] = status[@"checked"] ?: @NO;
+    NSDictionary *latest = status[@"latest"], *current = row[@"version"];
+    NSString *currentDate = IMString(current[@"date_published"]), *latestDate = IMString(latest[@"date_published"]);
+    if (latest.count && ![latest[@"id"] isEqual:current[@"id"]] && currentDate.length && [latestDate compare:currentDate] == NSOrderedDescending) row[@"update"] = latest;
+    if (!latest.count && [status[@"checked"] boolValue]) row[@"noCompatibleVersion"] = @YES;
 }
 
 @implementation InstalledModsManager
@@ -63,8 +95,10 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
         [entries addObject:entry];
     }
     if (identify && unknown.count) {
+        ModManagerLog(@"Identifying %lu unrecognised mod file(s) on Modrinth", (unsigned long)unknown.count);
         ModrinthAPI *api = [ModrinthAPI new];
         NSDictionary *resolved = [api versionsForFileHashes:unknown];
+        ModManagerLog(@"Identified %lu of %lu unrecognised file(s)%@", (unsigned long)resolved.count, (unsigned long)unknown.count, api.lastError ? [@" - lookup error: " stringByAppendingString:api.lastError.localizedDescription] : @"");
         // Keep local management available while offline; never call unknown files up-to-date.
         for (NSMutableDictionary *entry in entries) if (resolved[entry[@"sha1"]]) {
             entry[@"version"] = resolved[entry[@"sha1"]]; index[entry[@"sha1"]] = entry[@"version"];
@@ -92,7 +126,14 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
     return entries;
 }
 + (NSArray *)checkUpdates:(NSArray *)entries filters:(NSDictionary *)filters {
+    return [self checkUpdates:entries filters:filters catalog:NULL];
+}
+// Network check. The per-project result is also handed back in `catalog` so callers can cache it
+// and re-apply it later (see applyUpdateCatalog:toEntries:) without asking the servers again.
++ (NSArray *)checkUpdates:(NSArray *)entries filters:(NSDictionary *)filters catalog:(NSDictionary **)outCatalog {
+    ModManagerLog(@"Checking %lu mod file(s) for updates (Minecraft %@, loader %@)", (unsigned long)entries.count, filters[@"mcVersion"], filters[@"loader"]);
     NSMutableArray *result = [NSMutableArray new]; NSMutableDictionary *catalog = [NSMutableDictionary new];
+    NSUInteger available = 0, failed = 0;
     for (NSDictionary *entry in entries) {
         NSMutableDictionary *row = entry.mutableCopy;
         NSString *project = IMString(entry[@"version"][@"project_id"]), *provider = entry[@"provider"];
@@ -107,39 +148,75 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
                 for (NSDictionary *version in [versions sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"date_published" ascending:NO]]]) if (![version[@"downloadUnavailable"] boolValue] && [ModrinthModInstallation jarFileForVersion:version]) { latest = version; break; }
                 status = @{@"latest": latest ?: @{}, @"error": api.lastError.localizedDescription ?: @"", @"checked": @(versions != nil)};
                 catalog[key] = status;
+                if (api.lastError) ModManagerLog(@"Update check failed for %@: %@", entry[@"project"][@"title"] ?: entry[@"filename"], api.lastError.localizedDescription);
             }
             NSDictionary *current = entry[@"version"];
             if (!current[@"dependencies"]) current = [api versionForID:current[@"id"] projectID:project] ?: current;
             row[@"version"] = current;
-            NSString *message = [status[@"error"] length] ? status[@"error"] : api.lastError.localizedDescription;
-            if (message.length) row[@"updateError"] = message;
-            row[@"updatesChecked"] = status[@"checked"];
-            NSDictionary *latest = status[@"latest"];
-            NSString *currentDate = IMString(row[@"version"][@"date_published"]), *latestDate = IMString(latest[@"date_published"]);
-            if (latest.count && ![latest[@"id"] isEqual:row[@"version"][@"id"]] && currentDate.length && [latestDate compare:currentDate] == NSOrderedDescending) row[@"update"] = latest;
-            if (!latest.count && [status[@"checked"] boolValue]) row[@"noCompatibleVersion"] = @YES;
+            IMApplyStatus(row, status);
+            if (![row[@"updateError"] length] && api.lastError.localizedDescription.length) row[@"updateError"] = api.lastError.localizedDescription;
+            if (row[@"update"]) { available++; ModManagerLog(@"Update available: %@ %@ -> %@", entry[@"project"][@"title"] ?: entry[@"filename"], IMVersionLabel(row[@"version"]), IMVersionLabel(row[@"update"])); }
+            if ([row[@"updateError"] length]) failed++;
         }
+        [result addObject:row];
+    }
+    ModManagerLog(@"Update check finished: %lu update(s) available, %lu file(s) could not be checked", (unsigned long)available, (unsigned long)failed);
+    if (outCatalog) *outCatalog = [catalog copy];
+    return result;
+}
+// Re-applies a previously fetched update status to freshly scanned files. Works offline.
+// Files from projects that were never checked simply keep the "not checked" state.
++ (NSArray *)applyUpdateCatalog:(NSDictionary *)catalog toEntries:(NSArray *)entries {
+    if (!catalog.count) return entries;
+    NSMutableArray *result = [NSMutableArray new];
+    for (NSDictionary *entry in entries) {
+        NSMutableDictionary *row = entry.mutableCopy;
+        NSString *project = IMString(entry[@"version"][@"project_id"]);
+        NSDictionary *status = project.length ? catalog[IMID(entry[@"provider"], project)] : nil;
+        if (status) IMApplyStatus(row, status);
         [result addObject:row];
     }
     return result;
 }
 + (NSArray *)planForEntries:(NSArray *)entries requested:(NSArray *)requested filters:(NSDictionary *)filters error:(NSError **)error {
     if (!IMString(filters[@"mcVersion"]).length || !IMString(filters[@"loader"]).length) { if (error) *error = IMError(@"mods.installed.profile_required", nil); return nil; }
+    // Error messages show the mod's name. The raw project ID is only a last resort if the name can't be looked up.
+    NSMutableDictionary *nameCache = [NSMutableDictionary new];
+    NSString *(^nameFor)(NSString *, NSString *) = ^NSString *(NSString *provider, NSString *project) {
+        if (!IMString(project).length) return @"";
+        NSString *key = IMID(provider, project), *name = nameCache[key];
+        if (name) return name;
+        for (NSDictionary *entry in entries) {
+            if (![entry[@"provider"] isEqual:provider] || ![IMString(entry[@"version"][@"project_id"]) isEqual:project]) continue;
+            name = IMString(entry[@"project"][@"title"]);
+            if (name.length) break;
+        }
+        if (!name.length) name = IMString([IMAPI(provider) projectForID:project][@"title"]);
+        if (!name.length) name = project;
+        nameCache[key] = name;
+        return name;
+    };
+    NSString *(^depLabel)(NSDictionary *, NSString *) = ^NSString *(NSDictionary *dep, NSString *provider) {
+        NSString *project = IMString(dep[@"project_id"]), *file = IMString(dep[@"file_name"]);
+        return project.length ? nameFor(provider, project) : file.length ? file : IMString(dep[@"version_id"]);
+    };
+    ModManagerLog(@"Planning changes for %lu installed file(s), %lu requested change(s)", (unsigned long)entries.count, (unsigned long)requested.count);
     NSMutableDictionary *selected = [NSMutableDictionary new], *providers = [NSMutableDictionary new], *explicit = [NSMutableDictionary new], *pins = [NSMutableDictionary new], *disabled = [NSMutableDictionary new];
     for (NSDictionary *entry in entries) {
         NSString *project = IMString(entry[@"version"][@"project_id"]), *provider = entry[@"provider"];
         if (!project.length || ![entry[@"enabled"] boolValue]) continue;
         NSString *key = IMID(provider, project);
-        if (selected[key] && ![selected[key][@"id"] isEqual:entry[@"version"][@"id"]]) { if (error) *error = IMError(@"mods.installed.conflict", project); return nil; }
+        if (selected[key] && ![selected[key][@"id"] isEqual:entry[@"version"][@"id"]]) { if (error) *error = IMError(@"mods.installed.conflict", nameFor(provider, project)); return nil; }
         NSDictionary *version = entry[@"version"];
-        if (!version[@"dependencies"]) { ModpackAPI *api = IMAPI(provider); version = [api versionForID:version[@"id"] projectID:project]; if (!version) { if (error) *error = api.lastError ?: IMError(@"mods.installed.unresolved", project); return nil; } }
-        if (![ModrinthSearchFilters versions:@[version] matchingFilters:filters].count) { if (error) *error = IMError(@"mods.installed.unresolved", project); return nil; }
+        if (!version[@"dependencies"]) { ModpackAPI *api = IMAPI(provider); version = [api versionForID:version[@"id"] projectID:project]; if (!version) { if (error) *error = api.lastError ?: IMError(@"mods.installed.unresolved", nameFor(provider, project)); return nil; } }
+        if (![ModrinthSearchFilters versions:@[version] matchingFilters:filters].count) { if (error) *error = IMError(@"mods.installed.unresolved", nameFor(provider, project)); return nil; }
         selected[key] = version; providers[key] = provider;
     }
     for (NSDictionary *request in requested) {
         NSDictionary *version = request[@"version"]; NSString *provider = request[@"provider"] ?: @"modrinth", *project = IMString(version[@"project_id"]);
-        if (!project.length || ![ModrinthSearchFilters versions:@[version] matchingFilters:filters].count) { if (error) *error = IMError(@"mods.installed.unresolved", project); return nil; }
+        if (!project.length || ![ModrinthSearchFilters versions:@[version] matchingFilters:filters].count) { if (error) *error = IMError(@"mods.installed.unresolved", nameFor(provider, project)); return nil; }
         NSString *key = IMID(provider, project); selected[key] = version; explicit[key] = version[@"id"]; providers[key] = provider; disabled[key] = request[@"disabled"] ?: @NO;
+        ModManagerLog(@"Requested: %@ %@ (%@)", nameFor(provider, project), IMVersionLabel(version), provider);
     }
     // Revisit dependencies after pinned versions replace a candidate. Detect cycles by version ID.
     NSMutableSet *visited = [NSMutableSet new]; NSMutableArray *queue = selected.allKeys.mutableCopy;
@@ -155,22 +232,31 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
             if (![dep isKindOfClass:NSDictionary.class] || ![dep[@"dependency_type"] isEqual:@"required"]) continue;
             NSString *project = IMString(dep[@"project_id"]), *pin = IMString(dep[@"version_id"]);
             ModpackAPI *api = IMAPI(provider); NSDictionary *candidate;
-            if (pin.length) { candidate = [api versionForID:pin projectID:project]; if (!candidate) { if (error) *error = api.lastError ?: IMError(@"mods.installed.unresolved", pin); return nil; } project = IMString(candidate[@"project_id"]); }
-            if (!project.length) { if (error) *error = IMError(@"mods.installed.unresolved", IMString(dep[@"file_name"])); return nil; }
+            if (pin.length) { candidate = [api versionForID:pin projectID:project]; if (!candidate) { if (error) *error = api.lastError ?: IMError(@"mods.installed.unresolved", depLabel(dep, provider)); return nil; } project = IMString(candidate[@"project_id"]); }
+            if (!project.length) { if (error) *error = IMError(@"mods.installed.unresolved", depLabel(dep, provider)); return nil; }
             NSString *depKey = IMID(provider, project);
-            if (pin.length && ((pins[depKey] && ![pins[depKey] isEqual:pin]) || (explicit[depKey] && ![explicit[depKey] isEqual:pin]))) { if (error) *error = IMError(@"mods.installed.conflict", project); return nil; }
+            if (pin.length) {
+                // Never downgrade: a pinned dependency version is treated as a minimum. If a newer version of the
+                // same project is already chosen or installed (enabled or not), keep it instead of the older pin.
+                NSDictionary *current = selected[depKey] ?: IMInstalledVersion(entries, provider, project);
+                if (current && ![current[@"id"] isEqual:candidate[@"id"]] && IMVersionNewer(current, candidate) && [ModrinthSearchFilters versions:@[current] matchingFilters:filters].count) {
+                    ModManagerLog(@"Not downgrading %@: keeping %@ because %@ asks for older %@", nameFor(provider, project), IMVersionLabel(current), nameFor(provider, IMString(version[@"project_id"])), IMVersionLabel(candidate));
+                    candidate = current; pin = @"";
+                }
+            }
+            // An explicitly requested version that is older than a required pin is still a real conflict.
+            if (pin.length && explicit[depKey] && ![explicit[depKey] isEqual:pin]) { if (error) *error = IMError(@"mods.installed.conflict", nameFor(provider, project)); return nil; }
             if (pin.length) pins[depKey] = pin;
             if (!candidate) {
-                candidate = selected[depKey];
-                if (!candidate) for (NSDictionary *entry in entries) if ([entry[@"provider"] isEqual:provider] && [entry[@"version"][@"project_id"] isEqual:project]) { candidate = [api versionForID:entry[@"version"][@"id"] projectID:project]; break; }
+                candidate = selected[depKey] ?: IMInstalledVersion(entries, provider, project);
                 if (candidate && ![ModrinthSearchFilters versions:@[candidate] matchingFilters:filters].count) candidate = nil;
                 if (!candidate) {
                     NSArray *versions = [[ModrinthSearchFilters versions:[api versionsForProject:project filters:filters] matchingFilters:filters] sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"date_published" ascending:NO]]];
                     for (NSDictionary *value in versions) if (![value[@"downloadUnavailable"] boolValue] && [ModrinthModInstallation jarFileForVersion:value]) { candidate = value; break; }
                 }
             }
-            if (!candidate || ![candidate[@"project_id"] isEqual:project] || ![ModrinthSearchFilters versions:@[candidate] matchingFilters:filters].count) { if (error) *error = api.lastError ?: IMError(@"mods.installed.unresolved", project); return nil; }
-            if (pins[depKey] && ![pins[depKey] isEqual:candidate[@"id"]]) { if (error) *error = IMError(@"mods.installed.conflict", project); return nil; }
+            if (!candidate || ![candidate[@"project_id"] isEqual:project] || ![ModrinthSearchFilters versions:@[candidate] matchingFilters:filters].count) { if (error) *error = api.lastError ?: IMError(@"mods.installed.unresolved", nameFor(provider, project)); return nil; }
+            if (pins[depKey] && ![pins[depKey] isEqual:candidate[@"id"]]) { if (error) *error = IMError(@"mods.installed.conflict", nameFor(provider, project)); return nil; }
             if (!selected[depKey] || ![selected[depKey][@"id"] isEqual:candidate[@"id"]]) { selected[depKey] = candidate; providers[depKey] = provider; [queue addObject:depKey]; }
             // Required dependencies are enabled, including previously disabled files.
             disabled[depKey] = @NO;
@@ -184,7 +270,7 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
             NSString *project = IMString(dep[@"project_id"]), *pin = IMString(dep[@"version_id"]);
             if (!project.length && pin.length) project = IMString([IMAPI(providers[key]) versionForID:pin projectID:@""][@"project_id"]);
             NSString *depKey = IMID(providers[key], project);
-            if (selected[depKey] && ![disabled[depKey] boolValue] && (!pin.length || [pin isEqual:selected[depKey][@"id"]])) { if (error) *error = IMError(@"mods.installed.conflict", project); return nil; }
+            if (selected[depKey] && ![disabled[depKey] boolValue] && (!pin.length || [pin isEqual:selected[depKey][@"id"]])) { if (error) *error = IMError(@"mods.installed.conflict", nameFor(providers[key], project)); return nil; }
         }
     }
     NSMutableArray *plan = [NSMutableArray new];
@@ -193,16 +279,24 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
         NSMutableArray *previous = [NSMutableArray new];
         for (NSDictionary *entry in entries) if ([entry[@"provider"] isEqual:provider] && [entry[@"version"][@"project_id"] isEqual:version[@"project_id"]]) [previous addObject:entry];
         BOOL same = previous.count == 1 && [previous[0][@"version"][@"id"] isEqual:version[@"id"]] && [previous[0][@"enabled"] boolValue] == ![disabled[key] boolValue];
-        if (!same) [plan addObject:@{@"version":version, @"provider":provider, @"previous":previous, @"disabled":disabled[key] ?: @NO}];
+        if (!same) {
+            [plan addObject:@{@"version":version, @"provider":provider, @"previous":previous, @"disabled":disabled[key] ?: @NO}];
+            NSString *action = !previous.count ? @"Install" : [previous[0][@"version"][@"id"] isEqual:version[@"id"]] ? ([disabled[key] boolValue] ? @"Disable" : @"Enable") : @"Replace";
+            ModManagerLog(@"Plan: %@ %@ %@%@", action, nameFor(provider, version[@"project_id"]), IMVersionLabel(version), previous.count ? [NSString stringWithFormat:@" (current file: %@)", [[previous valueForKeyPath:@"filename"] componentsJoinedByString:@", "]] : @"");
+        }
     }
+    ModManagerLog(@"Plan ready: %lu change(s)", (unsigned long)plan.count);
     return plan;
 }
 + (BOOL)setEntry:(NSDictionary *)entry enabled:(BOOL)enabled directory:(NSString *)directory error:(NSError **)error {
     if ([ModrinthModInstallation isInstalling]) { if (error) *error = IMError(@"mods.install.busy", nil); return NO; }
-    if (!IMValidEntry(entry, directory, error)) return NO;
+    if (!IMValidEntry(entry, directory, error)) { ModManagerLog(@"Refused to change %@: the file no longer matches what was scanned", entry[@"filename"]); return NO; }
     NSString *name = entry[@"filename"], *target = enabled ? [name stringByDeletingPathExtension] : [name stringByAppendingString:@".disabled"];
     if ([entry[@"enabled"] boolValue] == enabled) return YES;
-    return [NSFileManager.defaultManager moveItemAtPath:[directory stringByAppendingPathComponent:name] toPath:[directory stringByAppendingPathComponent:target] error:error];
+    BOOL moved = [NSFileManager.defaultManager moveItemAtPath:[directory stringByAppendingPathComponent:name] toPath:[directory stringByAppendingPathComponent:target] error:error];
+    if (moved) ModManagerLog(@"%@ %@ (%@ -> %@)", enabled ? @"Enabled" : @"Disabled", entry[@"project"][@"title"] ?: name, name, target);
+    else ModManagerLog(@"Failed to %@ %@: %@", enabled ? @"enable" : @"disable", name, error ? (*error).localizedDescription : @"unknown error");
+    return moved;
 }
 + (BOOL)removeEntry:(NSDictionary *)entry directory:(NSString *)directory error:(NSError **)error {
     if ([ModrinthModInstallation isInstalling]) { if (error) *error = IMError(@"mods.install.busy", nil); return NO; }
@@ -210,6 +304,8 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
     NSString *trash = [[IMRoot(directory) stringByAppendingPathComponent:@"trash"] stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     if (![NSFileManager.defaultManager createDirectoryAtPath:trash withIntermediateDirectories:YES attributes:nil error:error]) return NO;
     BOOL removed = [NSFileManager.defaultManager moveItemAtPath:[directory stringByAppendingPathComponent:entry[@"filename"]] toPath:[trash stringByAppendingPathComponent:entry[@"filename"]] error:error];
+    if (removed) ModManagerLog(@"Removed %@ (%@), moved to the mod manager trash folder", entry[@"project"][@"title"] ?: entry[@"filename"], entry[@"filename"]);
+    else ModManagerLog(@"Failed to remove %@: %@", entry[@"filename"], error ? (*error).localizedDescription : @"unknown error");
     if (removed && [@[@"amethyst-mcopt-default.jar", @"amethyst-mcopt-default.jar.disabled"] containsObject:entry[@"filename"]]) {
         [@{@"amethyst-mcopt-default.jar":@YES} writeToFile:[IMRoot(directory) stringByAppendingPathComponent:@"removed-default-mods.plist"] atomically:YES];
     }
@@ -223,6 +319,7 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
         NSDictionary *journal = [NSDictionary dictionaryWithContentsOfFile:[batch stringByAppendingPathComponent:@"journal.plist"]];
         if (!journal) continue;
         if (![journal[@"complete"] boolValue]) {
+            ModManagerLog(@"Found an unfinished mod change from an earlier session - rolling it back");
             if (![journal[@"previous"] isKindOfClass:NSArray.class] || ![journal[@"targets"] isKindOfClass:NSArray.class]) { if (error) *error = IMError(@"mods.install.recovery_error", nil); return NO; }
             for (NSString *filename in [journal[@"targets"] arrayByAddingObjectsFromArray:journal[@"previous"]]) if (!IMName(filename)) { if (error) *error = IMError(@"mods.install.recovery_error", nil); return NO; }
             for (NSString *filename in journal[@"previous"]) {
@@ -240,6 +337,7 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
 }
 + (BOOL)commitPlan:(NSArray *)plan payloads:(NSDictionary *)payloads directory:(NSString *)directory error:(NSError **)error {
     NSFileManager *fm = NSFileManager.defaultManager;
+    ModManagerLog(@"Applying %lu mod change(s) to %@", (unsigned long)plan.count, directory);
     if (![fm createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:error] || ![self recoverDirectory:directory error:error]) return NO;
     NSMutableOrderedSet *previous = [NSMutableOrderedSet new], *targets = [NSMutableOrderedSet new];
     for (NSDictionary *item in plan) {
@@ -262,13 +360,16 @@ static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **err
     for (NSDictionary *item in plan) {
         NSDictionary *file = [ModrinthModInstallation jarFileForVersion:item[@"version"]];
         NSString *name = [file[@"filename"] stringByAppendingString:[item[@"disabled"] boolValue] ? @".disabled" : @""];
-        if (![IMPayload(payloads[file[@"hashes"][@"sha1"]]) writeToFile:[directory stringByAppendingPathComponent:name] options:NSDataWritingAtomic error:error]) { ok = NO; break; }
+        if (![IMPayload(payloads[file[@"hashes"][@"sha1"]]) writeToFile:[directory stringByAppendingPathComponent:name] options:NSDataWritingAtomic error:error]) { ok = NO; ModManagerLog(@"Failed to write %@", name); break; }
+        ModManagerLog(@"Wrote %@", name);
     }
-    for (NSString *name in previous) if (ok && ![targets containsObject:name]) ok = [fm removeItemAtPath:[directory stringByAppendingPathComponent:name] error:error];
+    for (NSString *name in previous) if (ok && ![targets containsObject:name]) { ok = [fm removeItemAtPath:[directory stringByAppendingPathComponent:name] error:error]; if (ok) ModManagerLog(@"Removed replaced file %@", name); }
     if (ok) { journal[@"complete"] = @YES; ok = [journal writeToFile:journalPath atomically:YES]; }
     if (!ok && error && !*error) *error = IMError(@"mods.install.recovery_error", nil);
     NSError *recoveryError;
     if (![self recoverDirectory:directory error:&recoveryError]) { if (error) *error = recoveryError; return NO; }
+    if (ok) ModManagerLog(@"Mod changes applied successfully");
+    else ModManagerLog(@"Mod changes failed and were rolled back: %@", error ? (*error).localizedDescription : @"unknown error");
     if (ok) {
         NSMutableDictionary *index = [[NSDictionary dictionaryWithContentsOfFile:[IMRoot(directory) stringByAppendingPathComponent:@"index.plist"]] mutableCopy] ?: [NSMutableDictionary new];
         for (NSDictionary *item in plan) { NSDictionary *file = [ModrinthModInstallation jarFileForVersion:item[@"version"]]; NSString *hash = file[@"hashes"][@"sha1"]; index[[item[@"provider"] isEqual:@"curseforge"] ? IMID(@"curseforge", hash) : hash] = item[@"version"]; }
