@@ -496,3 +496,4 @@
 "content.version.beta" = "Beta";
 "content.version.alpha" = "Alpha";
 "content.version.recommended" = "Recommended";
+"mods.installed.update_all" = "Update all (%d)";
