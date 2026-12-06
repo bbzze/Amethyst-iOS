@@ -32,6 +32,12 @@ SLIMMED ?= 0
 # Check if slimmed should be built, and additionally skip normal build
 SLIMMED_ONLY ?= 0
 
+# Skip downloading the Java runtimes. The ipa is built without them (implies SLIMMED_ONLY)
+SKIP_JRE ?= 0
+ifeq (1,$(SKIP_JRE))
+override SLIMMED_ONLY := 1
+endif
+
 # If not in a GitHub repository, default to these
 # so that compiling doesn't fail
 ifeq (,$(BRANCH))
@@ -260,6 +266,7 @@ help:
 	echo '    make native                         Builds the native app'
 	echo '    make java                           Builds the Java app'
 	echo '    make jre                            Downloads/unpacks the iOS JREs'
+	echo '    make package SKIP_JRE=1             Builds the ipa without downloading or bundling JREs'
 	echo '    make assets                         Compiles Assets.xcassets'
 	echo '    make payload                        Makes Payload/AngelAuraAmethyst.app'
 	echo '    make package                        Builds ipa of Angel Aura Amethyst'
@@ -307,6 +314,10 @@ java:
 
 jre: native
 	echo '[Amethyst v$(VERSION)] jre - start'
+ifeq (1,$(SKIP_JRE))
+	echo 'SKIP_JRE=1: not downloading or bundling the Java runtimes'
+	$(call METHOD_DIRCHECK,$(OUTPUTDIR)/java_runtimes)
+else
 	mkdir -p $(SOURCEDIR)/depends
 	cd $(SOURCEDIR)/depends; \
 	$(call METHOD_JAVA_UNPACK,8,'https://assets.angelauramc.dev/openjdk/ios-arm64/jre8-ios-aarch64.zip'); \
@@ -325,6 +336,7 @@ jre: native
 	cp $(WORKINGDIR)/libawt_xawt.dylib $(OUTPUTDIR)/java_runtimes/java-17-openjdk/lib;
 	cp $(WORKINGDIR)/libawt_xawt.dylib $(OUTPUTDIR)/java_runtimes/java-21-openjdk/lib;
 	cp $(WORKINGDIR)/libawt_xawt.dylib $(OUTPUTDIR)/java_runtimes/java-25-openjdk/lib
+endif
 	echo '[Amethyst v$(VERSION)] jre - end'
 
 dep_mg:
@@ -504,7 +516,7 @@ package: payload
 	fi
 	cd $(OUTPUTDIR); \
 	$(call METHOD_PACKAGE); \
-	zip --symlinks -r $(OUTPUTDIR)/java_runtimes.zip java_runtimes; \
+	if [ '$(SKIP_JRE)' != '1' ]; then zip --symlinks -r $(OUTPUTDIR)/java_runtimes.zip java_runtimes; fi; \
 	echo '[Amethyst v$(VERSION)] package - end'
 	
 dsym: payload
