@@ -95,6 +95,9 @@ public class SDLMouse {
    }
 
    public static int nSDL_GetMouseState(long x, long y) {
+      if (SDL3Bridge.inputActive()) {
+         return SDL3Bridge.mouseState(x, y, false);
+      }
       long __functionAddress = SDLMouse.Functions.GetMouseState;
       return JNI.invokePPI(x, y, __functionAddress);
    }
@@ -110,6 +113,9 @@ public class SDLMouse {
    }
 
    public static int nSDL_GetGlobalMouseState(long x, long y) {
+      if (SDL3Bridge.inputActive()) {
+         return SDL3Bridge.mouseState(x, y, false);
+      }
       long __functionAddress = SDLMouse.Functions.GetGlobalMouseState;
       return JNI.invokePPI(x, y, __functionAddress);
    }
@@ -125,6 +131,9 @@ public class SDLMouse {
    }
 
    public static int nSDL_GetRelativeMouseState(long x, long y) {
+      if (SDL3Bridge.inputActive()) {
+         return SDL3Bridge.mouseState(x, y, true);
+      }
       long __functionAddress = SDLMouse.Functions.GetRelativeMouseState;
       return JNI.invokePPI(x, y, __functionAddress);
    }
@@ -140,6 +149,10 @@ public class SDLMouse {
    }
 
    public static void SDL_WarpMouseInWindow(@NativeType("SDL_Window *") long window, float x, float y) {
+      if (SDL3Bridge.inputActive()) {
+         SDL3Bridge.warpMouse(x, y);
+         return;
+      }
       long __functionAddress = SDLMouse.Functions.WarpMouseInWindow;
       JNI.invokePV(window, x, y, __functionAddress);
    }
@@ -168,6 +181,7 @@ public class SDLMouse {
       }
 
       boolean result = (SDL3Bridge.invokeOnMain(__functionAddress, window, enabled ? 1L : 0L, 0L, 0L) & 0xFFL) != 0L;
+      SDL3Bridge.trace("[SDL3 TRACE] SDL_SetWindowRelativeMouseMode(" + enabled + ") real result=" + result);
       SDL3Bridge.setGrabbing(enabled);
       return result;
    }
@@ -179,6 +193,9 @@ public class SDLMouse {
          Checks.check(window);
       }
 
+      if (SDL3Bridge.inputActive()) {
+         return SDL3Bridge.isGrabbed();
+      }
       return JNI.invokePZ(window, __functionAddress);
    }
 

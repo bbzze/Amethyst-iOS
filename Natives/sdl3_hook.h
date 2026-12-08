@@ -18,6 +18,8 @@ enum {
     AM_SDL_INPUT_SCREEN = 5  // a/b = amethyst's render size in pixels (already resolution-scaled)
 };
 bool AmethystSDL3InputActive(void);
+// YES when SDL itself is reading the hardware keyboard, so Amethyst must not send the same keys again
+bool AmethystSDL3NativeKeyboardAvailable(void);
 void AmethystSDL3ForwardInput(int kind, int a, int b, int c, int d, float f1, float f2);
 
 #endif

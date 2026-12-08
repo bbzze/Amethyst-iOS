@@ -11,6 +11,8 @@ final class SDL3Config {
     static final boolean GL_SDL_PROC = flag("amethyst.sdl.glSdlProc", false);
     static final boolean GL_MOBILEGL = flag("amethyst.sdl.glMobileGL", true);
     static final boolean NATIVE_GAMEPAD = flag("amethyst.nativeGamepad", false);
+    // AMETHYST_SDL_KEEP_REAL_MOUSE=1 as a custom env var lets SDL's own mouse events through while a menu is open
+    static final boolean DROP_REAL_MOUSE_IN_MENUS = flag("amethyst.sdl.dropRealMouseInMenus", !envFlag("AMETHYST_SDL_KEEP_REAL_MOUSE"));
 
     private static boolean envFlag(String name) {
         try {

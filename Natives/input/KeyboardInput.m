@@ -116,7 +116,10 @@ int keycodeTable[UIKeyboardHIDUsageKeyboardRightGUI+1];
         return YES;
     }
     if (keycode != 0) {
-        CallbackBridge_nativeSendKey(keycode, 0 /* scancode */, isDown, modifiers);
+        // SDL receives hardware keys by itself when it can, sending them again would double them
+        if (!AmethystSDL3NativeKeyboardAvailable()) {
+            CallbackBridge_nativeSendKey(keycode, 0 /* scancode */, isDown, modifiers);
+        }
     } else {
         NSLog(@"KeyboardInput: Unhandled key %lu", (unsigned long)key.keyCode);
     }
