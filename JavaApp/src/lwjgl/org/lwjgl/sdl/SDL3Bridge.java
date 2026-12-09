@@ -687,15 +687,17 @@ final class SDL3Bridge {
     }
 
     private static boolean exitArmed;
+    private static int watchdogGeneration;
+    private static Thread activeWatchdog;
 
     // after the window is destroyed there is nothing left to wait for. if the normal shutdown
     // path hangs (it does on ios), force the jvm out so amethyst gets its exit() and goes home
-    static synchronized void armExitWatchdog(String why)
-     {
+    static synchronized void armExitWatchdog(String why) {
         if (exitArmed) {
             return;
         }
         exitArmed = true;
+        final int gen = ++watchdogGeneration;
         trace("[SDL3 TRACE] shutdown: " + why + ", exit watchdog armed");
         Thread watchdog = new Thread(new Runnable() {
             public void run() {
@@ -703,6 +705,11 @@ final class SDL3Bridge {
                     Thread.sleep(5000L);
                 } catch (InterruptedException e) {
                     return;
+                }
+                synchronized (SDL3Bridge.class) {
+                    if (!exitArmed || gen != watchdogGeneration) {
+                        return;
+                    }
                 }
                 trace("[SDL3 TRACE] shutdown still not finished after 5s, calling System.exit(0)");
                 Thread hard = new Thread(new Runnable() {
@@ -722,6 +729,7 @@ final class SDL3Bridge {
             }
         }, "SDL3 exit watchdog");
         watchdog.setDaemon(true);
+        activeWatchdog = watchdog;
         watchdog.start();
     }
 
@@ -732,13 +740,13 @@ final class SDL3Bridge {
         exitArmed = false;
         watchdogGeneration++;
         Thread w = activeWatchdog;
-        activeWatchdog = null; 
-        if (w !=null) {
+        activeWatchdog = null;
+        if (w != null) {
             w.interrupt();
         }
+        trace("[SDL3 TRACE] exit watchdog disarmed");
     }
-    trace("[SDL3 TRACE] exit watchdog disarmed");
-
+    
     private static volatile boolean controllerPassthroughSent;
 
     // controlify reads the controller itself, so amethyst's own gamepad -> key/mouse translation has to
