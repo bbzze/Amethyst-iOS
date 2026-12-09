@@ -725,15 +725,15 @@ final class SDL3Bridge {
         watchdog.start();
     }
 
-    static synchronized void disarmExitWatchdog()
+    static synchronized void disarmExitWatchdog() {
         if (!exitArmed) {
             return;
         }
         exitArmed = false;
         watchdogGeneration++;
         Thread w = activeWatchdog;
-        activeWatchdog = null; {
-        if (w !=null);
+        activeWatchdog = null; 
+        if (w !=null) {
             w.interrupt();
         }
     }
