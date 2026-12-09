@@ -705,6 +705,9 @@ Java_org_lwjgl_sdl_SDL3Bridge_nativeRegisterInput(JNIEnv *env, jclass clazz) {
     }
     sSDLInputActive = true;
     NSLog(@"[SDL3] input bridge active");
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"AmethystSDL3InputActive" object:nil];
+    });
 }
 
 // defined in input_bridge_v3.m: sets isGrabbing and refreshes controls / virtual mouse

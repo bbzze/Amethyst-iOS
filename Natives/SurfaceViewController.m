@@ -35,8 +35,10 @@ int memorystatus_control(uint32_t command, int32_t pid, uint32_t flags, void *bu
 static int currentHotbarSlot = -1;
 static GameSurfaceView* pojavWindow;
 
-@interface SurfaceViewController ()<UITextFieldDelegate, UIGestureRecognizerDelegate> {
+@interface SurfaceViewController ()<UITextFieldDelegate, UIGestureRecognizerDelegate, UIPointerInteractionDelegate> {
 }
+
+@property(nonatomic) UIPointerInteraction *pointerInteraction;
 
 @property(nonatomic) NSDictionary* metadata;
 
@@ -137,6 +139,11 @@ static GameSurfaceView* pojavWindow;
     
     UIHoverGestureRecognizer *hoverGesture = [[NSClassFromString(@"UIHoverGestureRecognizer") alloc] initWithTarget:self action:@selector(surfaceOnHover:)];
     [self.touchView addGestureRecognizer:hoverGesture];
+
+    // lets the launcher hide the system pointer over the game while its own cursor is in use (see pointerInteraction:styleForRegion:)
+    self.pointerInteraction = [[UIPointerInteraction alloc] initWithDelegate:self];
+    [self.touchView addInteraction:self.pointerInteraction];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(sdlInputActivated:) name:@"AmethystSDL3InputActive" object:nil];
 
     self.tapGesture = [[UITapGestureRecognizer alloc]
         initWithTarget:self action:@selector(surfaceOnClick:)];
@@ -694,6 +701,25 @@ static GameSurfaceView* pojavWindow;
 
 - (BOOL)prefersPointerLocked {
     return GCMouse.mice.count > 0 && (isGrabbing || virtualMouseEnabled);
+}
+
+// Every change to the lock goes through here, so the pointer style is refreshed along with it
+- (void)setNeedsUpdateOfPrefersPointerLocked {
+    [super setNeedsUpdateOfPrefersPointerLocked];
+    [self.pointerInteraction invalidate];
+}
+
+- (void)sdlInputActivated:(NSNotification *)note {
+    [self.pointerInteraction invalidate];
+}
+
+// With the SDL bridge the pointer can't be locked reliably in menus, and iOS can't move the system pointer to
+// match the launcher's cursor. So hide it: only the launcher's cursor shows, and it is the one that counts
+- (UIPointerStyle *)pointerInteraction:(UIPointerInteraction *)interaction styleForRegion:(UIPointerRegion *)region {
+    if (AmethystSDL3InputActive() && virtualMouseEnabled && !isGrabbing) {
+        return [UIPointerStyle hiddenPointerStyle];
+    }
+    return nil;
 }
 
 - (void)registerMouseCallbacks:(GCMouse *)mouse {
