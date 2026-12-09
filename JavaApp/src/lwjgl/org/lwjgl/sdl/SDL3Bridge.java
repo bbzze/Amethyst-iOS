@@ -158,6 +158,8 @@ final class SDL3Bridge {
     private static float curX, curY, lastX, lastY;
     private static boolean haveCursor; // curX/curY are a real position inside the window
     private static int stateTraces;
+    private static final long[] buttonPushAt = new long[8];
+    private static final boolean[] buttonPushDown = new boolean[8];
     private static boolean pendingWarp;
     private static float pendingX, pendingY;
     private static int menuPolled, menuDropped, menuAsks, droppedTraces, motionTraces;
@@ -487,6 +489,8 @@ final class SDL3Bridge {
         }
         int mask = 1 << (sdlButton - 1);
         buttonState = down ? (buttonState | mask) : (buttonState & ~mask);
+        buttonPushAt[sdlButton] = System.nanoTime();
+        buttonPushDown[sdlButton] = down;
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
             SDL_Event ev = SDL_Event.calloc(stack);
@@ -754,6 +758,8 @@ final class SDL3Bridge {
             }
             if (type == SDLEvents.SDL_EVENT_MOUSE_MOTION) {
                 mouseMotionPolled(event);
+            } else if (type == SDLEvents.SDL_EVENT_MOUSE_BUTTON_DOWN || type == SDLEvents.SDL_EVENT_MOUSE_BUTTON_UP) {
+                mouseButtonPolled(event, type == SDLEvents.SDL_EVENT_MOUSE_BUTTON_DOWN);
             } else if (SDL3Config.TRACE && type >= 0x209 && type <= 0x20f) {
                 trace("[SDL3 TRACE] window event polled: " + windowEventName(type) + " grabbed=" + grabbed);
             }
@@ -807,6 +813,32 @@ final class SDL3Bridge {
                     + " x=" + MemoryUtil.memGetFloat(event + 28) + " y=" + MemoryUtil.memGetFloat(event + 32)
                     + " xrel=" + MemoryUtil.memGetFloat(event + 36) + " yrel=" + MemoryUtil.memGetFloat(event + 40));
         }
+    }
+
+    // while a menu is open a hardware mouse click can reach SDL twice: SDL's own handler (at SDL's stale position)
+    // and the launcher's (at the launcher cursor). keep the launcher's. if SDL's came alone, give it the launcher's position
+    private static void mouseButtonPolled(long event, boolean down) {
+        if (grabbed || MemoryUtil.memGetInt(event + 20) == 0) {
+            return;
+        }
+        int button = MemoryUtil.memGetByte(event + 24) & 0xFF;
+        boolean duplicate;
+        float x;
+        float y;
+        synchronized (SDL3Bridge.class) {
+            duplicate = button < buttonPushAt.length && buttonPushDown[button] == down
+                    && System.nanoTime() - buttonPushAt[button] < 200000000L;
+            x = curX;
+            y = curY;
+        }
+        if (duplicate) {
+            trace("[SDL3 TRACE] dropped an SDL mouse button " + button + " down=" + down + ", the launcher already sent it");
+            MemoryUtil.memPutInt(event, 0);
+            return;
+        }
+        trace("[SDL3 TRACE] SDL mouse button " + button + " down=" + down + " moved to the launcher cursor " + x + "," + y);
+        MemoryUtil.memPutFloat(event + 28, x);
+        MemoryUtil.memPutFloat(event + 32, y);
     }
 
     private static void menuSummary() {
