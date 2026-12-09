@@ -1332,7 +1332,9 @@ public class SDLVideo {
          return;
       }
       SDL3GLContext.windowGone(window);
-      SDL3Bridge.armExitWatchdog("SDL_DestroyWindow");
+      if (!SDL3Windows.hasLiveWindows()) {
+         SDL3Bridge.armExitWatchdog("SDL_DestroyWindow");
+      }
       SDL3Bridge.trace("[SDL3 TRACE] SDL_DestroyWindow BEGIN");
       SDL3Bridge.invokeOnMain(__functionAddress, window, 0L, 0L, 0L);
       SDL3Bridge.trace("[SDL3 TRACE] SDL_DestroyWindow END");

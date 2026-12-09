@@ -26,8 +26,13 @@ final class SDL3Windows {
 
     static synchronized void created(long window) {
         live.put(window, 1);
+        SDLL3Bridge.disarmExitWatchdog();
     }
-
+    
+    static synchronized boolean hasLiveWindows() {
+        return !live.isEmpty();
+    }
+    
     // true when this was the last user and the window should really be destroyed
     static synchronized boolean release(long window) {
         Integer n = live.get(window);

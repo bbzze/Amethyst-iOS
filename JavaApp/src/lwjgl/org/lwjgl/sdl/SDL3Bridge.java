@@ -690,7 +690,8 @@ final class SDL3Bridge {
 
     // after the window is destroyed there is nothing left to wait for. if the normal shutdown
     // path hangs (it does on ios), force the jvm out so amethyst gets its exit() and goes home
-    static synchronized void armExitWatchdog(String why) {
+    static synchronized void armExitWatchdog(String why)
+     {
         if (exitArmed) {
             return;
         }
@@ -723,6 +724,20 @@ final class SDL3Bridge {
         watchdog.setDaemon(true);
         watchdog.start();
     }
+
+    static synchronized void disarmExitWatchdog()
+        if (!exitArmed) {
+            return;
+        }
+        exitArmed = false;
+        watchdogGeneration++;
+        Thread w = activeWatchdog;
+        activeWatchdog = null; {
+        if (w !=null);
+            w.interrupt();
+        }
+    }
+    trace("[SDL3 TRACE] exit watchdog disarmed");
 
     private static volatile boolean controllerPassthroughSent;
 
