@@ -26,7 +26,7 @@ final class SDL3Windows {
 
     static synchronized void created(long window) {
         live.put(window, 1);
-        SDLL3Bridge.disarmExitWatchdog();
+        SDL3Bridge.disarmExitWatchdog();
     }
     
     static synchronized boolean hasLiveWindows() {
