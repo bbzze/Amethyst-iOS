@@ -38,7 +38,8 @@ static GameSurfaceView* pojavWindow;
 // SDL replaces the hardware mouse handlers registerMouseCallbacks sets. These tag Amethyst's own blocks and the
 // wrappers that chainSDLMouseHandlers puts in front of SDL's, so neither is ever wrapped twice
 static char kAMOwnMove, kAMMoveWrap, kAMOwnButton, kAMButtonWrap;
-static BOOL sMenuButtonDown[8]; // GLFW button -> pressed while a menu was open
+static BOOL sMenuButtonDown[8]; // GLFW button -> the launcher sent this press (a menu was open)
+static BOOL sSDLButtonDown[8];  // GLFW button -> SDL's own handler got this press (in-game)
 // With the SDL bridge the pointer is only locked in menus once raw mouse movement is known to reach the launcher.
 // Until then menus use the hover path (pointer hidden, not locked), so the cursor can never end up with no input
 static BOOL sMenuLockProven;
@@ -154,6 +155,8 @@ static BOOL sMenuLockProven;
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(sdlInputActivated:) name:@"AmethystSDL3InputActive" object:nil];
     // SDL's own window is key for a while, hand the pointer lock back to this view controller when that ends
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(keyWindowChanged:) name:UIWindowDidBecomeKeyNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(appBecameActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(appBecameActive:) name:UISceneDidActivateNotification object:nil];
 
     self.tapGesture = [[UITapGestureRecognizer alloc]
         initWithTarget:self action:@selector(surfaceOnClick:)];
@@ -467,6 +470,9 @@ static BOOL sMenuLockProven;
     self.scrollPanGesture.enabled = !isGrabbing;
     self.mousePointerView.hidden = isGrabbing || !virtualMouseEnabled;
     [self setNeedsUpdateOfPrefersPointerLocked];
+    if (!isGrabbing) {
+        [self refreshPointerLockSoon];
+    }
 
     // Update buttons visibility
     [self updateControlHiddenState:NO];
@@ -730,7 +736,25 @@ static BOOL sMenuLockProven;
 }
 
 - (void)keyWindowChanged:(NSNotification *)note {
-    [self setNeedsUpdateOfPrefersPointerLocked];
+    [self refreshPointerLockSoon];
+}
+
+- (void)appBecameActive:(NSNotification *)note {
+    [self refreshPointerLockSoon];
+}
+
+// iPadOS drops the pointer lock while the app is inactive and does not lock again by itself. When the game is paused
+// because the app lost focus, the menu opens (and asks for the lock) during that time, so the request is lost and the
+// system pointer would drive the cursor. Ask again once the app is back, a few times to be sure
+- (void)refreshPointerLockSoon {
+    for (NSNumber *delay in @[@0.0, @0.4, @1.2]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self setNeedsUpdateOfPrefersPointerLocked];
+            if (delay.doubleValue > 1.0) {
+                NSLog(@"Input: pointer lock wanted=%d locked=%d (grabbing=%d)", [self prefersPointerLocked], self.view.window.windowScene.pointerLockState.locked, isGrabbing);
+            }
+        });
+    }
 }
 
 // SDL installs its own handlers on the hardware mouse when it starts (and again when a mouse reconnects), replacing the
@@ -761,11 +785,18 @@ static BOOL sMenuLockProven;
                     NSLog(@"Input: raw mouse movement reaches the launcher, the pointer may be locked in menus");
                     dispatch_async(dispatch_get_main_queue(), ^{ [self setNeedsUpdateOfPrefersPointerLocked]; });
                 }
-                // only while the pointer is locked: unlocked, the hover gesture already moves the cursor
-                if (!isGrabbing && self.view.window.windowScene.pointerLockState.locked) {
-                    [self sendTouchPoint:CGPointMake(deltaX, -deltaY) withEvent:ACTION_MOVE_MOTION];
+                if (isGrabbing) {
+                    // in-game: SDL's own relative mouse does the camera
+                    if (currentMove) currentMove(mouseInput, deltaX, deltaY);
+                    return;
                 }
-                if (currentMove) currentMove(mouseInput, deltaX, deltaY);
+                // SDL runs this handler on its own queue, UIKit (the cursor image) and the lock state need the main thread.
+                // Only while the pointer is locked: unlocked, the hover gesture already moves the cursor
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (!isGrabbing && self.view.window.windowScene.pointerLockState.locked) {
+                        [self sendTouchPoint:CGPointMake(deltaX, -deltaY) withEvent:ACTION_MOVE_MOTION];
+                    }
+                });
             } copy];
             input.mouseMovedHandler = wrapped;
             objc_setAssociatedObject(input, &kAMMoveWrap, wrapped, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -787,17 +818,26 @@ static BOOL sMenuLockProven;
     __typeof__(button.pressedChangedHandler) current = button.pressedChangedHandler;
     if (current != nil && (current == objc_getAssociatedObject(button, &kAMOwnButton) || current == objc_getAssociatedObject(button, &kAMButtonWrap))) return;
     __typeof__(button.pressedChangedHandler) wrapped = [^(GCControllerButtonInput *b, float value, BOOL pressed) {
+        // Each press goes through exactly one path: the launcher's in a menu, SDL's own in-game. Both would click twice.
+        // The release follows whichever path took the press, even if the game grabbed the mouse in between
         if (pressed) {
             if (!isGrabbing) {
                 sMenuButtonDown[glfwButton] = YES;
-                CallbackBridge_nativeSendMouseButton(glfwButton, 1, 0);
+                dispatch_async(dispatch_get_main_queue(), ^{ CallbackBridge_nativeSendMouseButton(glfwButton, 1, 0); });
+            } else {
+                sSDLButtonDown[glfwButton] = YES;
+                if (current) current(b, value, pressed);
             }
-        } else if (sMenuButtonDown[glfwButton]) {
-            // finish a click that started in a menu, even if the game grabbed the mouse in between
-            sMenuButtonDown[glfwButton] = NO;
-            CallbackBridge_nativeSendMouseButton(glfwButton, 0, 0);
+            return;
         }
-        if (current) current(b, value, pressed);
+        if (sMenuButtonDown[glfwButton]) {
+            sMenuButtonDown[glfwButton] = NO;
+            dispatch_async(dispatch_get_main_queue(), ^{ CallbackBridge_nativeSendMouseButton(glfwButton, 0, 0); });
+        }
+        if (sSDLButtonDown[glfwButton]) {
+            sSDLButtonDown[glfwButton] = NO;
+            if (current) current(b, value, pressed);
+        }
     } copy];
     button.pressedChangedHandler = wrapped;
     objc_setAssociatedObject(button, &kAMButtonWrap, wrapped, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
