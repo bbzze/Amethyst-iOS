@@ -40,8 +40,6 @@ static GameSurfaceView* pojavWindow;
 static char kAMOwnMove, kAMMoveWrap, kAMOwnButton, kAMButtonWrap;
 static BOOL sMenuButtonDown[8]; // GLFW button -> the launcher sent this press (a menu was open)
 static BOOL sSDLButtonDown[8];  // GLFW button -> SDL's own handler got this press (in-game)
-static BOOL sMenuButtonDown[8]; // GLFW button -> the launcher sent this press (a menu was open)
-static BOOL sSDLButtonDown[8];  // GLFW button -> SDL's own handler got this press (in-game)
 // With the SDL bridge the pointer is only locked in menus once raw mouse movement is known to reach the launcher.
 // Until then menus use the hover path (pointer hidden, not locked), so the cursor can never end up with no input
 static BOOL sMenuLockProven;
@@ -784,18 +782,6 @@ static BOOL sMenuLockProven;
                         [self sendTouchPoint:CGPointMake(deltaX, -deltaY) withEvent:ACTION_MOVE_MOTION];
                     }
                 });
-                if (isGrabbing) {
-                    // in-game: SDL's own relative mouse does the camera
-                    if (currentMove) currentMove(mouseInput, deltaX, deltaY);
-                    return;
-                }
-                // SDL runs this handler on its own queue, UIKit (the cursor image) and the lock state need the main thread.
-                // Only while the pointer is locked: unlocked, the hover gesture already moves the cursor
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (!isGrabbing && self.view.window.windowScene.pointerLockState.locked) {
-                        [self sendTouchPoint:CGPointMake(deltaX, -deltaY) withEvent:ACTION_MOVE_MOTION];
-                    }
-                });
             } copy];
             input.mouseMovedHandler = wrapped;
             objc_setAssociatedObject(input, &kAMMoveWrap, wrapped, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -818,15 +804,9 @@ static BOOL sMenuLockProven;
     __typeof__(button.pressedChangedHandler) wrapped = [^(GCControllerButtonInput *b, float value, BOOL pressed) {
         // Each press goes through exactly one path: the launcher's in a menu, SDL's own in-game. Both would click twice.
         // The release follows whichever path took the press, even if the game grabbed the mouse in between
-        // Each press goes through exactly one path: the launcher's in a menu, SDL's own in-game. Both would click twice.
-        // The release follows whichever path took the press, even if the game grabbed the mouse in between
         if (pressed) {
             if (!isGrabbing) {
                 sMenuButtonDown[glfwButton] = YES;
-                dispatch_async(dispatch_get_main_queue(), ^{ CallbackBridge_nativeSendMouseButton(glfwButton, 1, 0); });
-            } else {
-                sSDLButtonDown[glfwButton] = YES;
-                if (current) current(b, value, pressed);
                 dispatch_async(dispatch_get_main_queue(), ^{ CallbackBridge_nativeSendMouseButton(glfwButton, 1, 0); });
             } else {
                 sSDLButtonDown[glfwButton] = YES;
@@ -835,16 +815,8 @@ static BOOL sMenuLockProven;
             return;
         }
         if (sMenuButtonDown[glfwButton]) {
-            return;
-        }
-        if (sMenuButtonDown[glfwButton]) {
             sMenuButtonDown[glfwButton] = NO;
             dispatch_async(dispatch_get_main_queue(), ^{ CallbackBridge_nativeSendMouseButton(glfwButton, 0, 0); });
-            dispatch_async(dispatch_get_main_queue(), ^{ CallbackBridge_nativeSendMouseButton(glfwButton, 0, 0); });
-        }
-        if (sSDLButtonDown[glfwButton]) {
-            sSDLButtonDown[glfwButton] = NO;
-            if (current) current(b, value, pressed);
         }
         if (sSDLButtonDown[glfwButton]) {
             sSDLButtonDown[glfwButton] = NO;
