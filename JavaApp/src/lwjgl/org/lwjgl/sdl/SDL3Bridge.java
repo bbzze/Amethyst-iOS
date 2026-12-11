@@ -156,6 +156,14 @@ final class SDL3Bridge {
     private static boolean registered;
     private static volatile boolean grabbed;
     private static float curX, curY, lastX, lastY;
+    private static boolean haveCursor; // curX/curY are a real position inside the window
+    private static int stateTraces;
+    private static final long[] buttonPushAt = new long[8];
+    private static final boolean[] buttonPushDown = new boolean[8];
+    private static boolean pendingWarp;
+    private static float pendingX, pendingY;
+    private static int menuPolled, menuDropped, menuAsks, droppedTraces, motionTraces;
+    private static long menuSummaryAt;
     private static int buttonState;
     private static int inputCount;
     private static int inputErrors;
@@ -254,7 +262,32 @@ final class SDL3Bridge {
     // relative mouse mode == amethyst's "grabbing" (hides the virtual mouse, shows in-game controls)
     static void setGrabbing(boolean enabled) {
         grabbed = enabled;
+        synchronized (SDL3Bridge.class) {
+            // the cursor position from before the change can't be trusted, and the next few events are worth tracing
+            haveCursor = false;
+            cursorTraces = 0;
+            buttonTraces = 0;
+            stateTraces = 0;
+            droppedTraces = 0;
+            motionTraces = 0;
+            if (!enabled && pendingWarp) {
+                // minecraft warps to the centre first and releases the mouse second, so the warp
+                // arrived while still grabbed. now that the mouse is free, tell minecraft where it is
+                curX = pendingX;
+                curY = pendingY;
+                lastX = pendingX;
+                lastY = pendingY;
+                haveCursor = true;
+                pushMotion(0f, 0f);
+            }
+            pendingWarp = false;
+        }
+        trace("[SDL3 TRACE] grab -> " + enabled);
         nativeSetGrabbing(enabled);
+    }
+
+    static boolean isGrabbed() {
+        return grabbed;
     }
 
     // called from native on whatever thread uikit delivered the event on
@@ -416,6 +449,8 @@ final class SDL3Bridge {
                 break;
         }
 
+        float oldX = curX;
+        float oldY = curY;
         if (grabbed) {
             curX += dx;
             curY += dy;
@@ -423,10 +458,17 @@ final class SDL3Bridge {
             curX += dx;
             curY += dy;
         } else {
+            if (!haveCursor) {
+                // first position after the mouse was released: that is a jump, not motion. the old
+                // reference point is left over from camera movement and would give a huge delta
+                dx = 0f;
+                dy = 0f;
+            }
             curX = x;
             curY = y;
+            haveCursor = true;
         }
-        if (dx == 0f && dy == 0f) {
+        if (dx == 0f && dy == 0f && curX == oldX && curY == oldY) {
             return;
         }
         pushMotion(dx, dy);
@@ -447,6 +489,8 @@ final class SDL3Bridge {
         }
         int mask = 1 << (sdlButton - 1);
         buttonState = down ? (buttonState | mask) : (buttonState & ~mask);
+        buttonPushAt[sdlButton] = System.nanoTime();
+        buttonPushDown[sdlButton] = down;
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
             SDL_Event ev = SDL_Event.calloc(stack);
@@ -527,7 +571,66 @@ final class SDL3Bridge {
         }
     }
 
+    // minecraft asks SDL for the mouse (SDL_GetMouseState and friends) as well as reading events.
+    // SDL only fills those in for its own events, never for ones we push, so answer from our copy
+    private static float relX, relY; // motion since the last SDL_GetRelativeMouseState call
+
+    static boolean inputActive() {
+        return inputWindow != 0L;
+    }
+
+    static synchronized int mouseState(long xAddress, long yAddress, boolean relative) {
+        float x = relative ? relX : curX;
+        float y = relative ? relY : curY;
+        if (relative) {
+            relX = 0f;
+            relY = 0f;
+        }
+        if (xAddress != 0L) {
+            MemoryUtil.memPutFloat(xAddress, x);
+        }
+        if (yAddress != 0L) {
+            MemoryUtil.memPutFloat(yAddress, y);
+        }
+        if (!grabbed) {
+            menuAsks++;
+        }
+        if (stateTraces++ < 4) {
+            trace("[SDL3 TRACE] minecraft asked for the mouse state, relative=" + relative + " -> " + x + "," + y + " buttons=" + buttonState);
+        }
+        return buttonState;
+    }
+
+    // minecraft warps the cursor to the window centre whenever a menu opens (and when it grabs the
+    // mouse). real SDL would only move its own copy of the cursor, so do it here instead: this is
+    // what puts minecraft's cursor where amethyst draws its cursor image
+    static synchronized void warpMouse(float x, float y) {
+        // uses the cached window size: SDL_GetWindowSize must stay on the ui thread, and this runs on minecraft's
+        if (winW > 0 && winH > 0 && (x < 0f || y < 0f || x >= winW || y >= winH)) {
+            trace("[SDL3 TRACE] warp to " + x + "," + y + " is outside the " + winW + "x" + winH + " window, using the centre");
+            x = winW / 2f;
+            y = winH / 2f;
+        } else {
+            trace("[SDL3 TRACE] warp to " + x + "," + y + " (window " + winW + "x" + winH + ", grabbed=" + grabbed + ")");
+        }
+        curX = x;
+        curY = y;
+        lastX = x;
+        lastY = y;
+        haveCursor = true;
+        if (grabbed) {
+            pendingWarp = true;
+            pendingX = x;
+            pendingY = y;
+        } else {
+            // a warp moves the cursor without any relative motion, like SDL's own
+            pushMotion(0f, 0f);
+        }
+    }
+
     private static void pushMotion(float dx, float dy) {
+        relX += dx;
+        relY += dy;
         try (MemoryStack stack = MemoryStack.stackPush()) {
             SDL_Event ev = SDL_Event.calloc(stack);
             ev.motion().set(
@@ -584,6 +687,8 @@ final class SDL3Bridge {
     }
 
     private static boolean exitArmed;
+    private static int watchdogGeneration;
+    private static Thread activeWatchdog;
 
     // after the window is destroyed there is nothing left to wait for. if the normal shutdown
     // path hangs (it does on ios), force the jvm out so amethyst gets its exit() and goes home
@@ -592,6 +697,7 @@ final class SDL3Bridge {
             return;
         }
         exitArmed = true;
+        final int gen = ++watchdogGeneration;
         trace("[SDL3 TRACE] shutdown: " + why + ", exit watchdog armed");
         Thread watchdog = new Thread(new Runnable() {
             public void run() {
@@ -599,6 +705,11 @@ final class SDL3Bridge {
                     Thread.sleep(5000L);
                 } catch (InterruptedException e) {
                     return;
+                }
+                synchronized (SDL3Bridge.class) {
+                    if (!exitArmed || gen != watchdogGeneration) {
+                        return;
+                    }
                 }
                 trace("[SDL3 TRACE] shutdown still not finished after 5s, calling System.exit(0)");
                 Thread hard = new Thread(new Runnable() {
@@ -618,9 +729,24 @@ final class SDL3Bridge {
             }
         }, "SDL3 exit watchdog");
         watchdog.setDaemon(true);
+        activeWatchdog = watchdog;
         watchdog.start();
     }
 
+    static synchronized void disarmExitWatchdog() {
+        if (!exitArmed) {
+            return;
+        }
+        exitArmed = false;
+        watchdogGeneration++;
+        Thread w = activeWatchdog;
+        activeWatchdog = null;
+        if (w != null) {
+            w.interrupt();
+        }
+        trace("[SDL3 TRACE] exit watchdog disarmed");
+    }
+    
     private static volatile boolean controllerPassthroughSent;
 
     // controlify reads the controller itself, so amethyst's own gamepad -> key/mouse translation has to
@@ -653,14 +779,105 @@ final class SDL3Bridge {
             if (type == SDLEvents.SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
                 scaleWindowPixelEvent(event);
             }
+            if (type == SDLEvents.SDL_EVENT_MOUSE_MOTION) {
+                mouseMotionPolled(event);
+            } else if (type == SDLEvents.SDL_EVENT_MOUSE_BUTTON_DOWN || type == SDLEvents.SDL_EVENT_MOUSE_BUTTON_UP) {
+                mouseButtonPolled(event, type == SDLEvents.SDL_EVENT_MOUSE_BUTTON_DOWN);
+            } else if (SDL3Config.TRACE && type >= 0x209 && type <= 0x20f) {
+                trace("[SDL3 TRACE] window event polled: " + windowEventName(type) + " grabbed=" + grabbed);
+            }
             if (SDL3Config.TRACE) {
                 polledStats(type);
+                if (!grabbed) {
+                    menuSummary();
+                }
             }
         } catch (Throwable t) {
             if (inputErrors++ < 5) {
                 warn("polled event hook failed: " + t);
             }
         }
+    }
+
+    private static String windowEventName(int type) {
+        switch (type) {
+            case 0x209: return "MINIMIZED";
+            case 0x20a: return "MAXIMIZED";
+            case 0x20b: return "RESTORED";
+            case 0x20c: return "MOUSE_ENTER";
+            case 0x20d: return "MOUSE_LEAVE";
+            case 0x20e: return "FOCUS_GAINED";
+            case 0x20f: return "FOCUS_LOST";
+            default: return "0x" + Integer.toHexString(type);
+        }
+    }
+
+    // motion events from the bridge carry mouse id 0, SDL's own carry a real one. while a menu is open the
+    // bridge is the only thing that knows where the cursor is: SDL's copy was moved by camera movement and
+    // can sit in a corner, so an event from it would throw the game's cursor there
+    private static void mouseMotionPolled(long event) {
+        int which = MemoryUtil.memGetInt(event + 20);
+        if (grabbed) {
+            return;
+        }
+        if (which != 0 && SDL3Config.DROP_REAL_MOUSE_IN_MENUS) {
+            if (droppedTraces++ < 6) {
+                trace("[SDL3 TRACE] dropped an SDL mouse motion while a menu is open: which=" + which
+                        + " x=" + MemoryUtil.memGetFloat(event + 28) + " y=" + MemoryUtil.memGetFloat(event + 32)
+                        + " xrel=" + MemoryUtil.memGetFloat(event + 36) + " yrel=" + MemoryUtil.memGetFloat(event + 40));
+            }
+            menuDropped++;
+            MemoryUtil.memPutInt(event, 0); // type 0 is not an event, minecraft skips it
+            return;
+        }
+        menuPolled++;
+        if (motionTraces++ < 6) {
+            trace("[SDL3 TRACE] minecraft polled a motion while a menu is open: which=" + which
+                    + " x=" + MemoryUtil.memGetFloat(event + 28) + " y=" + MemoryUtil.memGetFloat(event + 32)
+                    + " xrel=" + MemoryUtil.memGetFloat(event + 36) + " yrel=" + MemoryUtil.memGetFloat(event + 40));
+        }
+    }
+
+    // while a menu is open a hardware mouse click can reach SDL twice: SDL's own handler (at SDL's stale position)
+    // and the launcher's (at the launcher cursor). keep the launcher's. if SDL's came alone, give it the launcher's position
+    private static void mouseButtonPolled(long event, boolean down) {
+        if (grabbed || MemoryUtil.memGetInt(event + 20) == 0) {
+            return;
+        }
+        int button = MemoryUtil.memGetByte(event + 24) & 0xFF;
+        boolean duplicate;
+        float x;
+        float y;
+        synchronized (SDL3Bridge.class) {
+            duplicate = button < buttonPushAt.length && buttonPushDown[button] == down
+                    && System.nanoTime() - buttonPushAt[button] < 200000000L;
+            x = curX;
+            y = curY;
+        }
+        if (duplicate) {
+            trace("[SDL3 TRACE] dropped an SDL mouse button " + button + " down=" + down + ", the launcher already sent it");
+            MemoryUtil.memPutInt(event, 0);
+            return;
+        }
+        trace("[SDL3 TRACE] SDL mouse button " + button + " down=" + down + " moved to the launcher cursor " + x + "," + y);
+        MemoryUtil.memPutFloat(event + 28, x);
+        MemoryUtil.memPutFloat(event + 32, y);
+    }
+
+    private static void menuSummary() {
+        long now = System.nanoTime();
+        if (now - menuSummaryAt < 3000000000L) {
+            return;
+        }
+        menuSummaryAt = now;
+        if (menuPolled + menuDropped + menuAsks == 0) {
+            return;
+        }
+        trace("[SDL3 TRACE] menu mouse, last 3s: motion polled=" + menuPolled + " sdl motion dropped=" + menuDropped
+                + " position asks=" + menuAsks + " cursor=" + curX + "," + curY);
+        menuPolled = 0;
+        menuDropped = 0;
+        menuAsks = 0;
     }
 
     private static void polledStats(int type) {

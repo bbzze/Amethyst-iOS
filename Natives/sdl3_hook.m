@@ -650,38 +650,24 @@ Java_org_lwjgl_sdl_SDL3Bridge_nativeCreateWindowWithProperties(
  * Input: Amethyst's touch/keyboard/controls all go through CallbackBridge_nativeSend*, which
  * only ever fed GLFW callbacks. Once SDL3Bridge registers itself those calls are forwarded to
  * SDL3Bridge.onInput() and become SDL events.
+ *
+ * A hardware keyboard is NOT forwarded while SDL is reading it itself (GCKeyboard), sending
+ * the same key twice would double it. Touch input (on-screen controls and keyboard) is
+ * invisible to SDL, so that still goes through here.
  */
 static JavaVM *sSDLInputVM = NULL;
 static jclass sSDLInputClass = NULL;
 static jmethodID sSDLInputMethod = NULL;
 static volatile bool sSDLInputActive = false;
 
-static void AMDisableSDLNativeKeyboard(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        GCKeyboardInput *input = GCKeyboard.coalescedKeyboard.keyboardInput;
-        if (input != nil && input.keyChangedHandler != nil) {
-            input.keyChangedHandler = nil;
-            NSLog(@"[SDL3] removed SDL's own GCKeyboard handler, Amethyst sends the keys");
-        }
-    });
-}
-
-static void AMInstallSDLNativeKeyboardBlock(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        [NSNotificationCenter.defaultCenter addObserverForName:GCKeyboardDidConnectNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-            // SDL's own observer sets its handler first, this runs after it
-            AMDisableSDLNativeKeyboard();
-        }];
-    });
-    AMDisableSDLNativeKeyboard();
-    // SDL may still be starting up, catch a handler it installs a moment later
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ AMDisableSDLNativeKeyboard(); });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ AMDisableSDLNativeKeyboard(); });
-}
-
 bool AmethystSDL3InputActive(void) {
     return sSDLInputActive;
+}
+
+bool AmethystSDL3NativeKeyboardAvailable(void) {
+    if (!sSDLInputActive) return false;
+    GCKeyboardInput *input = GCKeyboard.coalescedKeyboard.keyboardInput;
+    return input != nil && input.keyChangedHandler != nil;
 }
 
 void AmethystSDL3ForwardInput(int kind, int a, int b, int c, int d, float f1, float f2) {
@@ -718,8 +704,10 @@ Java_org_lwjgl_sdl_SDL3Bridge_nativeRegisterInput(JNIEnv *env, jclass clazz) {
         return;
     }
     sSDLInputActive = true;
-    AMInstallSDLNativeKeyboardBlock();
     NSLog(@"[SDL3] input bridge active");
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"AmethystSDL3InputActive" object:nil];
+    });
 }
 
 // defined in input_bridge_v3.m: sets isGrabbing and refreshes controls / virtual mouse
