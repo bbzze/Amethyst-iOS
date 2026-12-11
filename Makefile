@@ -9,7 +9,7 @@ OUTPUTDIR   := $(SOURCEDIR)/artifacts
 WORKINGDIR  := $(SOURCEDIR)/Natives/build
 DETECTPLAT  := $(shell uname -s)
 DETECTARCH  := $(shell uname -m)
-VERSION     := 1.3.0
+VERSION     := 1.2.0
 BRANCH      := $(shell git branch --show-current)
 COMMIT      := $(shell git log --oneline | sed '2,10000000d' | cut -b 1-7)
 PLATFORM    ?= 2
@@ -380,6 +380,8 @@ dep_mobilegl:
 		-DCMAKE_C_FLAGS="-arch arm64" \
 		-DCMAKE_CXX_FLAGS="-arch arm64 -Wno-nullability-completeness -Wno-ignored-reference-qualifiers" \
 		-DMOBILEGL_IOS=ON \
+		-DMOBILEGL_BUILD_DISAGGREGATED=OFF \
+		-DMOBILEGL_BUILD_DISAGGREGATED_INPROC=OFF \
 		-DMOBILEGL_BUILD_TEST=OFF \
 		-DMOBILEGL_BUILD_BENCHMARK=OFF \
 		-DMOBILEGL_BUILD_TRACE_REPLAY=OFF \

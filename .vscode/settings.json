@@ -1,3 +1,4 @@
 {
-  "cmake.sourceDirectory": "/home/taylen/Amethyst-iOS/Natives"
+  "cmake.sourceDirectory": "/home/taylen/Amethyst-iOS/Natives",
+  "git.detectSubmodules": false
 }
