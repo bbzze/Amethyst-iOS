@@ -394,12 +394,8 @@ void pojavPumpEvents(void* window) {
                 if(GLFW_invoke_Char) GLFW_invoke_Char(window, event.i1);
                 break;
             case EVENT_TYPE_CHAR_MODS:
-                if (GLFW_invoke_CharMods) {
-                    GLFW_invoke_CharMods(window, event.i1, event.i2);
-                } else if (GLFW_invoke_Char) {
-                    // Fallback to plain char callback when CharMods isn't available
-                    GLFW_invoke_Char(window, event.i1);
-                }
+                if (GLFW_invoke_CharMods) GLFW_invoke_CharMods(window, event.i1, event.i2);
+                if (GLFW_invoke_Char) GLFW_invoke_Char(window, event.i1);
                 break;
             case EVENT_TYPE_KEY:
                 if(GLFW_invoke_Key) GLFW_invoke_Key(window, event.i1, event.i2, event.i3, event.i4);
@@ -590,16 +586,13 @@ BOOL CallbackBridge_nativeSendCharMods(jchar codepoint, int mods) {
         AmethystSDL3ForwardInput(AM_SDL_INPUT_CHAR, codepoint, 0, 0, 0, 0, 0);
         return YES;
     }
-    // Accept either CharMods or Char as targets — fall back to Char when necessary
+    // one typed character, delivered once to each callback the game registered
     if ((GLFW_invoke_CharMods || GLFW_invoke_Char) && isInputReady) {
         if (isUseStackQueueCall) {
             sendData(EVENT_TYPE_CHAR_MODS, (unsigned int) codepoint, mods, 0, 0);
         } else {
-            if (GLFW_invoke_CharMods) {
-                GLFW_invoke_CharMods((void*) showingWindow, codepoint, mods);
-            } else {
-                GLFW_invoke_Char((void*) showingWindow, (unsigned int) codepoint);
-            }
+            if (GLFW_invoke_CharMods) GLFW_invoke_CharMods((void*) showingWindow, codepoint, mods);
+            if (GLFW_invoke_Char) GLFW_invoke_Char((void*) showingWindow, (unsigned int) codepoint);
         }
         return YES;
     }
@@ -659,45 +652,45 @@ void CallbackBridge_nativeSendCursorPos(char event, CGFloat x, CGFloat y) {
 
 char getKeyModifiers(int key, int action) {
     static char currMods;
-    char mod;
+    static unsigned char heldKeys;
+    unsigned char bit = 0;
     switch (key) {
-        case GLFW_KEY_LEFT_SHIFT:
-            mod = GLFW_MOD_SHIFT;
-            break;
-        case GLFW_KEY_LEFT_CONTROL:
-            mod = GLFW_MOD_CONTROL;
-            break;
-        case GLFW_KEY_LEFT_ALT:
-            mod = GLFW_MOD_ALT;
-            break;
+        case GLFW_KEY_LEFT_SHIFT:    bit = 0x01; break;
+        case GLFW_KEY_RIGHT_SHIFT:   bit = 0x02; break;
+        case GLFW_KEY_LEFT_CONTROL:  bit = 0x04; break;
+        case GLFW_KEY_RIGHT_CONTROL: bit = 0x08; break;
+        case GLFW_KEY_LEFT_ALT:      bit = 0x10; break;
+        case GLFW_KEY_RIGHT_ALT:     bit = 0x20; break;
         case GLFW_KEY_CAPS_LOCK:
-            mod = GLFW_MOD_CAPS_LOCK;
-            break;
-        case GLFW_KEY_NUM_LOCK:
-            mod = GLFW_MOD_NUM_LOCK;
-            break;
+        case GLFW_KEY_NUM_LOCK: {
+            char lock = key == GLFW_KEY_CAPS_LOCK ? GLFW_MOD_CAPS_LOCK : GLFW_MOD_NUM_LOCK;
+            if (action) currMods |= lock; else currMods &= ~lock;
+            return currMods;
+        }
         default:
             return currMods;
     }
-    if (action) {
-        currMods |= mod;
-    } else {
-        currMods &= ~mod;
-    }
+    if (action) heldKeys |= bit; else heldKeys &= ~bit;
+    currMods &= ~(GLFW_MOD_SHIFT | GLFW_MOD_CONTROL | GLFW_MOD_ALT);
+    if (heldKeys & 0x03) currMods |= GLFW_MOD_SHIFT;
+    if (heldKeys & 0x0C) currMods |= GLFW_MOD_CONTROL;
+    if (heldKeys & 0x30) currMods |= GLFW_MOD_ALT;
     return currMods;
 }
 
 void CallbackBridge_nativeSendKey(int key, int scancode, int action, int mods) {
+    // always update the tracked modifiers, mouse clicks read them (shift-click)
+    char trackedMods = getKeyModifiers(key, action);
+    if (mods == 0) {
+        mods = trackedMods;
+    }
     if (AmethystSDL3InputActive()) {
         // no return: the ctrl -> super duplication below still applies
-        AmethystSDL3ForwardInput(AM_SDL_INPUT_KEY, key, scancode, action, mods != 0 ? mods : getKeyModifiers(key, action), 0, 0);
+        AmethystSDL3ForwardInput(AM_SDL_INPUT_KEY, key, scancode, action, mods, 0, 0);
     }
     if (GLFW_invoke_Key && isInputReady) {
         if (keyDownBuffer == NULL) ensureGLFWBridge();
         if (keyDownBuffer != NULL) keyDownBuffer[MAX(0, key-31)]=(jbyte)action;
-        if (mods == 0) {
-            mods = getKeyModifiers(key, action);
-        }
 
         if (isUseStackQueueCall) {
             sendData(EVENT_TYPE_KEY, key, scancode, action, mods);
