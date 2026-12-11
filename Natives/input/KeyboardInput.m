@@ -135,7 +135,6 @@ int keycodeTable[UIKeyboardHIDUsageKeyboardRightGUI+1];
                 continue;
             }
             CallbackBridge_nativeSendCharMods(keychar, modifiers);
-            CallbackBridge_nativeSendChar(keychar);
         }
     }
 
