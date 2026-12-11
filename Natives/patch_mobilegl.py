@@ -193,6 +193,21 @@ def log_to_stderr(root):
     return replace_once(target, old, new, "MOBILEGL_LOG_CONSOLE", "log_to_stderr", required=False)
 
 
+def apple_attached_objects(root):
+    old = """    Vector<GLuint> names(maxCount > 0 ? static_cast<SizeT>(maxCount) : 0);
+    GLsizei written = 0;
+    glGetAttachedShaders(ArbName(containerObj), maxCount, &written, names.empty() ? nullptr : names.data());
+    if (obj != nullptr) {
+        for (GLsizei i = 0; i < written; ++i) obj[i] = ArbHandle(names[static_cast<SizeT>(i)]);"""
+    new = """    MobileGL::Vector<GLuint> names(maxCount > 0 ? static_cast<MobileGL::SizeT>(maxCount) : 0);
+    GLsizei written = 0;
+    glGetAttachedShaders(ArbName(containerObj), maxCount, &written, names.empty() ? nullptr : names.data());
+    if (obj != nullptr) {
+        for (GLsizei i = 0; i < written; ++i) obj[i] = ArbHandle(names[static_cast<MobileGL::SizeT>(i)]);"""
+    target = root / "MobileGL/MG_Impl/GLImpl/Exporting/Definitions.cpp"
+    return replace_once(target, old, new, "MobileGL::Vector<GLuint> names", "apple_attached_objects", required=False)
+
+
 STEPS = [
     ("ios_visibility", ios_visibility, True),
     ("ios_resolution", ios_resolution, True),
@@ -200,6 +215,7 @@ STEPS = [
     ("enable_availability", enable_availability, True),
     ("glslang", glslang, False),
     ("log_to_stderr", log_to_stderr, False),
+    ("apple_attached_objects", apple_attached_objects, False),
 ]
 
 
