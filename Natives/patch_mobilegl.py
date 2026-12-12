@@ -38,9 +38,9 @@ def replace_once(path, old, new, marker, label, required=True):
 
 def ios_visibility(root):
     old = """if (APPLE AND MOBILEGL_IOS)
-    target_compile_definitions(${CMAKE_PROJECT_NAME} PUBLIC MOBILEGL_IOS=1 _LIBCPP_DISABLE_AVAILABILITY)"""
+    target_compile_definitions(mgl_build_iface INTERFACE MOBILEGL_IOS=1 _LIBCPP_DISABLE_AVAILABILITY)"""
     new = """if (APPLE AND MOBILEGL_IOS)
-    target_compile_definitions(${CMAKE_PROJECT_NAME} PUBLIC MOBILEGL_IOS=1 _LIBCPP_DISABLE_AVAILABILITY)
+    target_compile_definitions(mgl_build_iface INTERFACE MOBILEGL_IOS=1 _LIBCPP_DISABLE_AVAILABILITY)
 
     set(MOBILEGL_IOS_EXPORTED_SYMBOLS
         "${CMAKE_CURRENT_SOURCE_DIR}/MobileGL/MG_Impl/DyldInterpose/ExportedSymbols.txt")
@@ -52,38 +52,39 @@ def ios_visibility(root):
 
 
 def ios_resolution(root):
-    old = """        VkImageBlit blitRegion{};
-        blitRegion.srcSubresource.aspectMask = srcBinding.aspectMask;"""
-    new = """        // resolution slider: the source fbo is smaller but the dst rect can end up the same size,
-        // so stretch it over the whole swapchain and let the blit scale it
-        if (drawIsDefaultFbo) {
-            const Int requestedSrcWidth = std::abs(srcX1 - srcX0);
-            const Int requestedSrcHeight = std::abs(srcY1 - srcY0);
-            const Int requestedDstWidth = std::abs(dstX1 - dstX0);
-            const Int requestedDstHeight = std::abs(dstY1 - dstY0);
+    old = """            if (!source.image || !destination.image) return;
+            m_textureManager->FlushPendingUploads();
+            if (aspect != VK_IMAGE_ASPECT_COLOR_BIT && source.samples != VK_SAMPLE_COUNT_1_BIT &&"""
+    new = """            if (!source.image || !destination.image) return;
+#if defined(MOBILEGL_IOS)
+            // resolution slider: the source fbo is smaller but the dst rect can end up the same size,
+            // so stretch it over the whole swapchain and let the blit scale it
+            if (destination.isDefault) {
+                const GLint requestedSrcWidth = sx1 < sx0 ? sx0 - sx1 : sx1 - sx0;
+                const GLint requestedSrcHeight = sy1 < sy0 ? sy0 - sy1 : sy1 - sy0;
+                const GLint requestedDstWidth = dx1 < dx0 ? dx0 - dx1 : dx1 - dx0;
+                const GLint requestedDstHeight = dy1 < dy0 ? dy0 - dy1 : dy1 - dy0;
+                const GLint framebufferWidth = static_cast<GLint>(destination.extent.width);
+                const GLint framebufferHeight = static_cast<GLint>(destination.extent.height);
 
-            const Uint32 framebufferWidth = dstBinding.extent.x();
-            const Uint32 framebufferHeight = dstBinding.extent.y();
+                const Bool isFullscreenScaledBlit =
+                    requestedSrcWidth > 0 &&
+                    requestedSrcHeight > 0 &&
+                    requestedDstWidth == requestedSrcWidth &&
+                    requestedDstHeight == requestedSrcHeight &&
+                    (requestedDstWidth != framebufferWidth || requestedDstHeight != framebufferHeight);
 
-            const Bool isFullscreenScaledBlit =
-                requestedSrcWidth > 0 &&
-                requestedSrcHeight > 0 &&
-                requestedDstWidth == requestedSrcWidth &&
-                requestedDstHeight == requestedSrcHeight &&
-                (requestedDstWidth != static_cast<Int>(framebufferWidth) ||
-                 requestedDstHeight != static_cast<Int>(framebufferHeight));
-
-            if (isFullscreenScaledBlit) {
-                dstX0 = 0;
-                dstY0 = 0;
-                dstX1 = static_cast<GLint>(framebufferWidth);
-                dstY1 = static_cast<GLint>(framebufferHeight);
+                if (isFullscreenScaledBlit) {
+                    dx0 = 0;
+                    dy0 = 0;
+                    dx1 = framebufferWidth;
+                    dy1 = framebufferHeight;
+                }
             }
-        }
-
-        VkImageBlit blitRegion{};
-        blitRegion.srcSubresource.aspectMask = srcBinding.aspectMask;"""
-    target = root / "MobileGL/MG_Backend/DirectVulkan/Renderer/VulkanRenderer.cpp"
+#endif
+            m_textureManager->FlushPendingUploads();
+            if (aspect != VK_IMAGE_ASPECT_COLOR_BIT && source.samples != VK_SAMPLE_COUNT_1_BIT &&"""
+    target = root / "MobileGL/MG_Backend/DirectVulkan/Renderer/WireFramebuffer.cpp"
     return replace_once(target, old, new, "isFullscreenScaledBlit", "ios_resolution")
 
 
@@ -135,7 +136,7 @@ def enable_availability(root):
         print("[enable_availability] already applied")
         return SKIPPED
     pattern = re.compile(
-        r"(target_compile_definitions\(\$\{CMAKE_PROJECT_NAME\}(?:_s)? PUBLIC MOBILEGL_IOS=1) _LIBCPP_DISABLE_AVAILABILITY(\))")
+        r"(target_compile_definitions\((?:\$\{CMAKE_PROJECT_NAME\}(?:_s)? PUBLIC|mgl_build_iface INTERFACE) MOBILEGL_IOS=1) _LIBCPP_DISABLE_AVAILABILITY(\))")
     text, count = pattern.subn(r"\1\2", text)
     if count == 0:
         print("[enable_availability] pattern not found, CMakeLists.txt changed upstream", file=sys.stderr)
@@ -174,8 +175,8 @@ void TGlslangToSpvTraverser::convertSwizzle(const glslang::TIntermAggregate& nod
 
 def log_to_stderr(root):
     old = """            WriteToFile(out.c_str());
-
-            va_end(args);"""
+#if MOBILEGL_BUILD_DISAGGREGATED
+            // P9 W3: the forwarder is told the line's severity"""
     new = """#if defined(MOBILEGL_IOS)
             // warnings and up also go to stderr so they land in latestlog.txt, MOBILEGL_LOG_CONSOLE=1 sends everything
             static const bool mirrorAll = std::getenv("MOBILEGL_LOG_CONSOLE") != nullptr;
@@ -186,10 +187,25 @@ def log_to_stderr(root):
             }
 #endif
             WriteToFile(out.c_str());
-
-            va_end(args);"""
+#if MOBILEGL_BUILD_DISAGGREGATED
+            // P9 W3: the forwarder is told the line's severity"""
     target = root / "MobileGL/MG_Util/Debug/Log.cpp"
     return replace_once(target, old, new, "MOBILEGL_LOG_CONSOLE", "log_to_stderr", required=False)
+
+
+def apple_attached_objects(root):
+    old = """    Vector<GLuint> names(maxCount > 0 ? static_cast<SizeT>(maxCount) : 0);
+    GLsizei written = 0;
+    glGetAttachedShaders(ArbName(containerObj), maxCount, &written, names.empty() ? nullptr : names.data());
+    if (obj != nullptr) {
+        for (GLsizei i = 0; i < written; ++i) obj[i] = ArbHandle(names[static_cast<SizeT>(i)]);"""
+    new = """    MobileGL::Vector<GLuint> names(maxCount > 0 ? static_cast<MobileGL::SizeT>(maxCount) : 0);
+    GLsizei written = 0;
+    glGetAttachedShaders(ArbName(containerObj), maxCount, &written, names.empty() ? nullptr : names.data());
+    if (obj != nullptr) {
+        for (GLsizei i = 0; i < written; ++i) obj[i] = ArbHandle(names[static_cast<MobileGL::SizeT>(i)]);"""
+    target = root / "MobileGL/MG_Impl/GLImpl/Exporting/Definitions.cpp"
+    return replace_once(target, old, new, "MobileGL::Vector<GLuint> names", "apple_attached_objects", required=False)
 
 
 STEPS = [
@@ -199,6 +215,7 @@ STEPS = [
     ("enable_availability", enable_availability, True),
     ("glslang", glslang, False),
     ("log_to_stderr", log_to_stderr, False),
+    ("apple_attached_objects", apple_attached_objects, False),
 ]
 
 
