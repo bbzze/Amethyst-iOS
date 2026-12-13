@@ -222,8 +222,8 @@
             }
         ], @[
             // Renderer-specific settings
-            @{@icon: @"wrench"},
-              @{@"key": @"mobilegl_fast_shader_load",
+            @{@"icon": @"wrench"},
+            @{@"key": @"mobilegl_fast_shader_load",
               @"hasDetail": @YES,
               @"icon": @"hare",
               @"type": self.typeSwitch,
