@@ -22,16 +22,18 @@
             @"resolution": @(100),
             @"max_framerate": @YES,
             @"performance_hud": @NO,
-            @"mobilegl_fast_shader_load": @NO,
-            @"mobilegl_buffer_compat": @NO,
-            @"mobilegl_relaxed": @NO,
-            @"moltenvk_fast_math": @YES,
-            @"moltenvk_argument_buffers": @YES,
-            @"moltenvk_smooth_scaling": @NO,
             @"fullscreen_airplay": @YES,
             @"silence_other_audio": @NO,
             @"silence_with_switch": @NO,
             @"allow_microphone": @NO
+        }.mutableCopy,
+        @"extravideo": @{ //Extra Renderer
+            @"mobilegl_fast_shader_load": @YES,
+            @"mobilegl_buffer_compat": @YES,
+            @"mobilegl_relaxed": @NO,
+            @"moltenvk_fast_math": @YES,
+            @"moltenvk_argument_buffers": @YES,
+            @"moltenvk_smooth_scaling": @YES
         }.mutableCopy,
         @"control": @{
             @"default_ctrl": @"default.json",

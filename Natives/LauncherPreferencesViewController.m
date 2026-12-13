@@ -45,7 +45,7 @@
     self.hasDetail = YES;
     self.prefDetailVisible = self.navigationController == nil;
     
-    self.prefSections = @[@"general", @"video", @"control", @"java", @"debug"];
+    self.prefSections = @[@"general", @"video", @"extravideo", @"control", @"java", @"debug"];
 
     self.rendererKeys = getRendererKeys(NO);
     self.rendererList = getRendererNames(NO);
@@ -170,7 +170,8 @@
             @{@"key": @"resolution",
               @"hasDetail": @YES,
               @"icon": @"viewfinder",
-              @"type": self.typeSlider,
+              @"type": self.typeTextField,
+              @"numeric": @YES,
               @"min": @(25),
               @"max": @(150)
             },
@@ -190,7 +191,39 @@
                   return [CAMetalLayer instancesRespondToSelector:@selector(developerHUDProperties)];
               }
             },
-            @{@"key": @"mobilegl_fast_shader_load",
+            @{@"key": @"fullscreen_airplay",
+              @"hasDetail": @YES,
+              @"icon": @"airplayvideo",
+              @"type": self.typeSwitch,
+              @"action": ^(BOOL enabled){
+                  if (self.navigationController != nil) return;
+                  if (UIApplication.sharedApplication.connectedScenes.count < 2) return;
+                  if (enabled) {
+                      [self.presentingViewController performSelector:@selector(switchToExternalDisplay)];
+                  } else {
+                      [self.presentingViewController performSelector:@selector(switchToInternalDisplay)];
+                  }
+              }
+            },
+            @{@"key": @"silence_other_audio",
+              @"hasDetail": @YES,
+              @"icon": @"speaker.slash",
+              @"type": self.typeSwitch
+            },
+            @{@"key": @"silence_with_switch",
+              @"hasDetail": @YES,
+              @"icon": @"speaker.zzz",
+              @"type": self.typeSwitch
+            },
+            @{@"key": @"allow_microphone",
+              @"hasDetail": @YES,
+              @"icon": @"mic",
+              @"type": self.typeSwitch
+            }
+        ], @[
+            // Renderer-specific settings
+            @{@icon: @"wrench"},
+              @{@"key": @"mobilegl_fast_shader_load",
               @"hasDetail": @YES,
               @"icon": @"hare",
               @"type": self.typeSwitch,
@@ -225,36 +258,7 @@
               @"icon": @"arrow.up.left.and.arrow.down.right",
               @"type": self.typeSwitch,
               @"enableCondition": whenNotInGame
-            },
-            @{@"key": @"fullscreen_airplay",
-              @"hasDetail": @YES,
-              @"icon": @"airplayvideo",
-              @"type": self.typeSwitch,
-              @"action": ^(BOOL enabled){
-                  if (self.navigationController != nil) return;
-                  if (UIApplication.sharedApplication.connectedScenes.count < 2) return;
-                  if (enabled) {
-                      [self.presentingViewController performSelector:@selector(switchToExternalDisplay)];
-                  } else {
-                      [self.presentingViewController performSelector:@selector(switchToInternalDisplay)];
-                  }
-              }
-            },
-            @{@"key": @"silence_other_audio",
-              @"hasDetail": @YES,
-              @"icon": @"speaker.slash",
-              @"type": self.typeSwitch
-            },
-            @{@"key": @"silence_with_switch",
-              @"hasDetail": @YES,
-              @"icon": @"speaker.zzz",
-              @"type": self.typeSwitch
-            },
-            @{@"key": @"allow_microphone",
-              @"hasDetail": @YES,
-              @"icon": @"mic",
-              @"type": self.typeSwitch
-            },
+            }
         ], @[
             // Control settings
             @{@"icon": @"gamecontroller"},
@@ -391,14 +395,15 @@
             @{@"key": @"allocated_memory",
                 @"hasDetail": @YES,
                 @"icon": @"memorychip",
-                @"type": self.typeSlider,
+                @"type": self.typeTextField,
+                @"numeric": @YES,
                 @"min": @(250),
                 @"max": @((NSProcessInfo.processInfo.physicalMemory / 1048576) * 0.85),
                 @"enableCondition": ^BOOL(){
                     return !getPrefBool(@"java.auto_ram") && whenNotInGame();
                 },
-                @"warnCondition": ^BOOL(DBNumberedSlider *view){
-                    return view.value >= NSProcessInfo.processInfo.physicalMemory / 1048576 * 0.37;
+                @"warnCondition": ^BOOL(UITextField *view){
+                    return view.text.integerValue >= NSProcessInfo.processInfo.physicalMemory / 1048576 * 0.37;
                 },
                 @"warnKey": @"mem_warn"
             }
