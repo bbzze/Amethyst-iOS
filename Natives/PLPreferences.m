@@ -32,8 +32,8 @@
             @"mobilegl_buffer_compat": @YES,
             @"mobilegl_relaxed": @NO,
             @"moltenvk_fast_math": @YES,
-            @"moltenvk_argument_buffers": @YES,
-            @"moltenvk_smooth_scaling": @YES
+            @"moltenvk_argument_buffers": @NO,
+            @"moltenvk_smooth_scaling": @NO
         }.mutableCopy,
         @"control": @{
             @"default_ctrl": @"default.json",

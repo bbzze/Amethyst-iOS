@@ -170,8 +170,7 @@
             @{@"key": @"resolution",
               @"hasDetail": @YES,
               @"icon": @"viewfinder",
-              @"type": self.typeTextField,
-              @"numeric": @YES,
+              @"type": self.typeSlider,
               @"min": @(25),
               @"max": @(150)
             },
