@@ -191,7 +191,12 @@
         view.textAlignment = NSTextAlignmentRight;
         view.placeholder = localize((item[@"placeholder"] ? item[@"placeholder"] :
             [NSString stringWithFormat:@"preference.placeholder.%@", key]), nil);
-        view.text = weakSelf.getPreference(section, key);
+        if ([item[@"numeric"] boolValue]) {
+            view.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
+            view.text = @([weakSelf.getPreference(section, key) integerValue]).stringValue;
+        } else {
+            view.text = weakSelf.getPreference(section, key);
+        }
         cell.accessoryView = view;
     };
 
@@ -425,10 +430,24 @@
 #pragma mark UITextField
 
 - (void)textFieldDidEndEditing:(UITextField *)sender {
-    [self checkWarn:sender];
     NSString *section = objc_getAssociatedObject(sender, @"section");
     NSString *key = objc_getAssociatedObject(sender, @"key");
+    NSDictionary *item = objc_getAssociatedObject(sender, @"item");
 
+    if ([item[@"numeric"] boolValue]) {
+        if (sender.text.length == 0) {
+            sender.text = @([self.getPreference(section, key) integerValue]).stringValue;
+            return;
+        }
+        NSInteger value = sender.text.integerValue;
+        value = MAX([item[@"min"] integerValue], MIN([item[@"max"] integerValue], value));
+        sender.text = @(value).stringValue;
+        [self checkWarn:sender];
+        self.setPreference(section, key, @(value));
+        return;
+    }
+
+    [self checkWarn:sender];
     self.setPreference(section, key, sender.text);
 }
 
