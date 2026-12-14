@@ -2,6 +2,7 @@
 
 #import "authenticator/BaseAuthenticator.h"
 #import "installer/modpack/ModpackAPI.h"
+#import "installer/modpack/ModrinthAPI.h"
 #import "AFNetworking.h"
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
@@ -280,6 +281,36 @@
         [api downloader:self submitDownloadTasksFromPackage:packagePath toPath:path];
     }];
     [task resume];
+}
+
+- (void)installModpackFromFile:(NSString *)packagePath {
+    [self prepareForDownload];
+
+    NSError *error;
+    UZKArchive *archive = [[UZKArchive alloc] initWithPath:packagePath error:&error];
+    if (error) {
+        [self finishDownloadWithErrorString:[NSString stringWithFormat:localize(@"content.modpack.error_open", nil), error.localizedDescription]];
+        return;
+    }
+    NSData *indexData = [archive extractDataFromFile:@"modrinth.index.json" error:&error];
+    id index = indexData ? [NSJSONSerialization JSONObjectWithData:indexData options:kNilOptions error:&error] : nil;
+    if (![index isKindOfClass:NSDictionary.class] || ![index[@"name"] isKindOfClass:NSString.class]) {
+        [self finishDownloadWithErrorString:localize(@"content.modpack.error_not_mrpack", nil)];
+        return;
+    }
+
+    NSString *name = [[index[@"name"] lowercaseString] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    name = [name stringByReplacingOccurrencesOfString:@" " withString:@"_"];
+    name = [name stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+    name = [name stringByReplacingOccurrencesOfString:@"\\" withString:@"_"];
+    while ([name hasPrefix:@"."]) name = [name substringFromIndex:1];
+    if (name.length == 0) name = @"modpack";
+
+    // No icon comes with an .mrpack, so don't reuse one left over from an earlier install
+    [NSFileManager.defaultManager removeItemAtPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"icon.png"] error:nil];
+
+    NSString *path = [NSString stringWithFormat:@"%s/custom_gamedir/%@", getenv("GAME_DIR"), name];
+    [[ModrinthAPI new] downloader:self submitDownloadTasksFromPackage:packagePath toPath:path];
 }
 
 #pragma mark - Utilities

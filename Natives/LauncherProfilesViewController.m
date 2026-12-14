@@ -1,3 +1,4 @@
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "LauncherMenuViewController.h"
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
@@ -23,7 +24,7 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
     kProfiles
 };
 
-@interface LauncherProfilesViewController () //<UIContextMenuInteractionDelegate>
+@interface LauncherProfilesViewController () <UIDocumentPickerDelegate> //<UIContextMenuInteractionDelegate>
 
 @property(nonatomic) UIBarButtonItem *createButtonItem;
 @end
@@ -73,6 +74,11 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
             actionWithTitle:@"Modpack" image:nil
             identifier:@"modpack" handler:^(UIAction *action) {
                 [self actionCreateModpackProfile];
+            }],
+        [UIAction
+            actionWithTitle:@"Modpack (.mrpack file)" image:nil
+            identifier:@"mrpack" handler:^(UIAction *action) {
+                [self actionImportMrpack];
             }]
     ]];
     self.createButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd menu:createMenu];
@@ -116,6 +122,25 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 - (void)actionCreateModpackProfile {
     ModpackInstallViewController *vc = [ModpackInstallViewController new];
     [self presentNavigatedViewController:vc];
+}
+
+- (void)actionImportMrpack {
+    NSMutableArray<UTType *> *types = [NSMutableArray arrayWithObject:UTTypeZIP];
+    UTType *mrpackType = [UTType typeWithFilenameExtension:@"mrpack"];
+    if (mrpackType) [types addObject:mrpackType];
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+        initForOpeningContentTypes:types asCopy:YES];
+    picker.delegate = self;
+    picker.modalPresentationStyle = UIModalPresentationFormSheet;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url = urls.firstObject;
+    if (!url) return;
+    [NSNotificationCenter.defaultCenter
+        postNotificationName:@"InstallModpackFile"
+        object:nil userInfo:@{@"path": url.path}];
 }
 
 - (void)actionEditProfile:(NSDictionary *)profile {

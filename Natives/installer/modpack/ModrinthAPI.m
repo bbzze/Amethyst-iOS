@@ -138,6 +138,11 @@
 
     downloader.progress.totalUnitCount = [indexDict[@"files"] count];
     for (NSDictionary *indexFile in indexDict[@"files"]) {
+        NSString *relativePath = indexFile[@"path"];
+        if (![relativePath isKindOfClass:NSString.class] || relativePath.isAbsolutePath || [relativePath.pathComponents containsObject:@".."]) {
+            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:localize(@"content.modpack.error_unsafe_path", nil), relativePath]];
+            return;
+        }
 /*
         if ([indexFile[@"downloads"] count] > 1) {
             [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Unhandled multiple files download %@", indexFile[@"downloads"]]];
@@ -185,13 +190,13 @@
 
     // Create profile
     NSString *tmpIconPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"icon.png"];
+    NSData *iconData = [NSData dataWithContentsOfFile:tmpIconPath];
+    NSString *icon = iconData ? [NSString stringWithFormat:@"data:image/png;base64,%@", [iconData base64EncodedStringWithOptions:0]] : @"";
     profiles.profiles[indexDict[@"name"]] = @{
         @"gameDir": [NSString stringWithFormat:@"./custom_gamedir/%@", destPath.lastPathComponent],
         @"name": indexDict[@"name"],
         @"lastVersionId": depInfo[@"id"],
-        @"icon": [NSString stringWithFormat:@"data:image/png;base64,%@",
-            [[NSData dataWithContentsOfFile:tmpIconPath]
-            base64EncodedStringWithOptions:0]]
+        @"icon": icon
     }.mutableCopy;
     profiles.selectedProfileName = indexDict[@"name"];
 }

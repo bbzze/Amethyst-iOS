@@ -493,6 +493,8 @@
 "content.modpack.error_index" = "Failed to parse modrinth.index.json: %@";
 "content.modpack.error_overrides" = "Failed to extract overrides from modpack package: %@";
 "content.modpack.error_client_overrides" = "Failed to extract client-overrides from modpack package: %@";
+"content.modpack.error_not_mrpack" = "This file isn't a Modrinth modpack (.mrpack). It has no modrinth.index.json.";
+"content.modpack.error_unsafe_path" = "The modpack contains an unsafe file path: %@";
 "content.version.release" = "Release";
 "content.version.beta" = "Beta";
 "content.version.alpha" = "Alpha";
