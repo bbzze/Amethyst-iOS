@@ -136,7 +136,6 @@
 
     PLProfiles *profiles = PLProfiles.current;
 
-    downloader.progress.totalUnitCount = [indexDict[@"files"] count];
     for (NSDictionary *indexFile in indexDict[@"files"]) {
         NSString *relativePath = indexFile[@"path"];
         if (![relativePath isKindOfClass:NSString.class] || relativePath.isAbsolutePath || [relativePath.pathComponents containsObject:@".."]) {
@@ -153,13 +152,10 @@
         NSString *sha = indexFile[@"hashes"][@"sha1"];
         NSString *path = [destPath stringByAppendingPathComponent:indexFile[@"path"]];
         NSUInteger size = [indexFile[@"fileSize"] unsignedLongLongValue];
-        NSURLSessionDownloadTask *task = [downloader createDownloadTask:url size:size sha:sha altName:nil toPath:path];
+        NSURLSessionDownloadTask *task = [downloader createDownloadTask:url size:size sha:sha altName:indexFile[@"path"] toPath:path];
         if (task) {
-            [downloader.fileList addObject:indexFile[@"path"]];
             [task resume];
-        } else if (!downloader.progress.cancelled) {
-            downloader.progress.completedUnitCount++;
-        } else {
+        } else if (downloader.progress.cancelled) {
             return; // cancelled
         }
     }
@@ -199,6 +195,17 @@
         @"icon": icon
     }.mutableCopy;
     profiles.selectedProfileName = indexDict[@"name"];
+
+    // Drop the 1 byte set at the start, so the download can finish now that everything is set up
+    downloader.progress.totalUnitCount--;
+    downloader.textProgress.totalUnitCount--;
+    if (downloader.progress.totalUnitCount == 0) {
+        // Nothing needed downloading, invoke the completion observer
+        downloader.progress.totalUnitCount = 1;
+        downloader.progress.completedUnitCount = 1;
+        downloader.textProgress.totalUnitCount = 1;
+        downloader.textProgress.completedUnitCount = 1;
+    }
 }
 
 @end

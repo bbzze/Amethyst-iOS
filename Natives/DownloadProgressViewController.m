@@ -73,7 +73,7 @@ static void *TotalProgressObserverContext = &TotalProgressObserverContext;
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
 {
-    return self.task.fileList.count;
+    return MIN(self.task.fileList.count, self.task.progressList.count);
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
