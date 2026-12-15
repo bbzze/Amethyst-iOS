@@ -35,6 +35,32 @@
     return [self requestEndpoint:endpoint params:params post:YES];
 }
 
+// One shared session per server, so repeated requests reuse the connection instead of a new handshake each time
+static AFHTTPSessionManager *SharedManager(NSString *baseURL, BOOL post) {
+    static NSMutableDictionary *managers;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ managers = [NSMutableDictionary new]; });
+    @synchronized (managers) {
+        NSString *key = [NSString stringWithFormat:@"%d %@", post, baseURL];
+        AFHTTPSessionManager *manager = managers[key];
+        if (manager) return manager;
+        manager = [AFHTTPSessionManager manager];
+        if ([baseURL hasPrefix:@"https://api.curseforge.com/"]) {
+            // Never forward the personal API key to a different host.
+            [manager setTaskWillPerformHTTPRedirectionBlock:^NSURLRequest *(NSURLSession *session, NSURLSessionTask *task, NSURLResponse *response, NSURLRequest *request) {
+                return [request.URL.host isEqual:@"api.curseforge.com"] && [request.URL.scheme isEqual:@"https"] ? request : nil;
+            }];
+        }
+        if (post) manager.requestSerializer = [AFJSONRequestSerializer serializer];
+        manager.requestSerializer.timeoutInterval = 30;
+        if ([baseURL containsString:@"api.modrinth.com"]) {
+            [manager.requestSerializer setValue:@"AngelAuraAmethyst/1.0 (https://github.com/AngelAuraMC/Amethyst-iOS)" forHTTPHeaderField:@"User-Agent"];
+        }
+        managers[key] = manager;
+        return manager;
+    }
+}
+
 - (id)requestEndpoint:(NSString *)endpoint params:(NSDictionary *)params post:(BOOL)post {
     self.lastError = nil;
     self.lastHTTPStatus = 0;
@@ -42,18 +68,7 @@
     dispatch_group_t group = dispatch_group_create();
     dispatch_group_enter(group);
     NSString *url = [self.baseURL stringByAppendingPathComponent:endpoint];
-    AFHTTPSessionManager *manager = [AFHTTPSessionManager manager];
-    if ([self.baseURL hasPrefix:@"https://api.curseforge.com/"]) {
-        // Never forward the personal API key to a different host.
-        [manager setTaskWillPerformHTTPRedirectionBlock:^NSURLRequest *(NSURLSession *session, NSURLSessionTask *task, NSURLResponse *response, NSURLRequest *request) {
-            return [request.URL.host isEqual:@"api.curseforge.com"] && [request.URL.scheme isEqual:@"https"] ? request : nil;
-        }];
-    }
-    if (post) manager.requestSerializer = [AFJSONRequestSerializer serializer];
-    manager.requestSerializer.timeoutInterval = 30;
-    if ([self.baseURL containsString:@"api.modrinth.com"]) {
-        [manager.requestSerializer setValue:@"AngelAuraAmethyst/1.0 (https://github.com/AngelAuraMC/Amethyst-iOS)" forHTTPHeaderField:@"User-Agent"];
-    }
+    AFHTTPSessionManager *manager = SharedManager(self.baseURL, post);
     void (^success)(NSURLSessionDataTask *, id) = ^(NSURLSessionDataTask *task, id obj) {
         result = obj;
         dispatch_group_leave(group);
@@ -81,7 +96,6 @@
     if (post) [manager POST:url parameters:params headers:self.requestHeaders progress:nil success:success failure:failure];
     else [manager GET:url parameters:params headers:self.requestHeaders progress:nil success:success failure:failure];
     dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
-    [manager invalidateSessionCancelingTasks:NO resetSession:NO];
     //NSLog(@"%@", result);
     return result;
 }

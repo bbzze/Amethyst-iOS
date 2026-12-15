@@ -143,27 +143,64 @@ static void IMApplyStatus(NSMutableDictionary *row, NSDictionary *status) {
     ModManagerLog(@"Checking %lu mod file(s) for updates (Minecraft %@, loader %@)", (unsigned long)entries.count, filters[@"mcVersion"], filters[@"loader"]);
     NSMutableArray *result = [NSMutableArray new]; NSMutableDictionary *catalog = [NSMutableDictionary new];
     NSUInteger available = 0, failed = 0;
-    for (NSDictionary *entry in entries) {
-        NSMutableDictionary *row = entry.mutableCopy;
+
+    // The servers are asked about several projects at the same time, one request per project and one
+    // for every file that still lacks its version details. Waiting on them one by one is what was slow.
+    NSMutableArray *lookups = [NSMutableArray new]; NSMutableSet *queued = [NSMutableSet new]; NSMutableDictionary *details = [NSMutableDictionary new];
+    for (NSUInteger index = 0; index < entries.count; index++) {
+        NSDictionary *entry = entries[index];
         NSString *project = IMString(entry[@"version"][@"project_id"]), *provider = entry[@"provider"];
-        if (project.length) {
-            NSString *key = IMID(provider, project);
-            NSDictionary *status = catalog[key];
-            ModpackAPI *api = IMAPI(provider);
-            if (!status) {
+        if (!project.length) continue;
+        NSString *key = IMID(provider, project);
+        if (![queued containsObject:key]) {
+            [queued addObject:key];
+            [lookups addObject:^{
+                ModpackAPI *api = IMAPI(provider);
                 NSArray *versions = [api versionsForProject:project filters:filters];
                 if (versions) versions = [ModrinthSearchFilters versions:versions matchingFilters:filters];
                 NSDictionary *latest;
                 for (NSDictionary *version in [versions sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"date_published" ascending:NO]]]) if (![version[@"downloadUnavailable"] boolValue] && [ModrinthModInstallation jarFileForVersion:version]) { latest = version; break; }
-                status = @{@"latest": latest ?: @{}, @"error": api.lastError.localizedDescription ?: @"", @"checked": @(versions != nil)};
-                catalog[key] = status;
+                NSDictionary *status = @{@"latest": latest ?: @{}, @"error": api.lastError.localizedDescription ?: @"", @"checked": @(versions != nil)};
+                @synchronized (catalog) { catalog[key] = status; }
                 if (api.lastError) ModManagerLog(@"Update check failed for %@: %@", entry[@"project"][@"title"] ?: entry[@"filename"], api.lastError.localizedDescription);
-            }
+            }];
+        }
+        if (!entry[@"version"][@"dependencies"]) {
+            [lookups addObject:^{
+                ModpackAPI *api = IMAPI(provider);
+                NSDictionary *found = [api versionForID:entry[@"version"][@"id"] projectID:project];
+                @synchronized (details) { details[@(index)] = @{@"version": found ?: NSNull.null, @"error": api.lastError.localizedDescription ?: @""}; }
+            }];
+        }
+    }
+    dispatch_semaphore_t slots = dispatch_semaphore_create(6);
+    dispatch_group_t group = dispatch_group_create();
+    for (id item in lookups) {
+        void (^lookup)(void) = item;
+        dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
+        dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            @autoreleasepool { lookup(); }
+            dispatch_semaphore_signal(slots);
+        });
+    }
+    dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+
+    for (NSUInteger index = 0; index < entries.count; index++) {
+        NSDictionary *entry = entries[index];
+        NSMutableDictionary *row = entry.mutableCopy;
+        NSString *project = IMString(entry[@"version"][@"project_id"]), *provider = entry[@"provider"];
+        if (project.length) {
+            NSDictionary *status = catalog[IMID(provider, project)];
             NSDictionary *current = entry[@"version"];
-            if (!current[@"dependencies"]) current = [api versionForID:current[@"id"] projectID:project] ?: current;
+            NSString *lookupError = @"";
+            if (!current[@"dependencies"]) {
+                NSDictionary *found = details[@(index)];
+                if ([found[@"version"] isKindOfClass:NSDictionary.class]) current = found[@"version"];
+                lookupError = found[@"error"] ?: @"";
+            }
             row[@"version"] = current;
             IMApplyStatus(row, status);
-            if (![row[@"updateError"] length] && api.lastError.localizedDescription.length) row[@"updateError"] = api.lastError.localizedDescription;
+            if (![row[@"updateError"] length] && lookupError.length) row[@"updateError"] = lookupError;
             if (row[@"update"]) { available++; ModManagerLog(@"Update available: %@ %@ -> %@", entry[@"project"][@"title"] ?: entry[@"filename"], IMVersionLabel(row[@"version"]), IMVersionLabel(row[@"update"])); }
             if ([row[@"updateError"] length]) failed++;
         }

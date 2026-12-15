@@ -39,7 +39,11 @@ static BOOL VersionToken(NSString *s) {
 @property int64_t plannedBytes;
 @property NSMutableArray<NSString *> *skipped;
 @property BOOL prompted;
+@property BOOL aborted;
 @end
+
+// How many mods download at the same time
+static const int ParallelDownloads = 6;
 
 @implementation CurseForgePack
 
@@ -66,7 +70,9 @@ static BOOL VersionToken(NSString *s) {
     pack.skipped = [NSMutableArray array];
     pack.task = task;
     pack.root = [@(getenv("GAME_DIR")) stringByResolvingSymlinksInPath];
-    pack.session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
+    NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    configuration.HTTPMaximumConnectionsPerHost = ParallelDownloads + 2;
+    pack.session = [NSURLSession sessionWithConfiguration:configuration];
     dispatch_sync(dispatch_get_main_queue(), ^{
         task.canCancelPack = YES;
         // Keep a final unit open until overrides and profile persistence have succeeded.
@@ -94,9 +100,19 @@ static BOOL VersionToken(NSString *s) {
     });
 }
 
+// Several downloads report at once, so the first failure wins and stops the rest
 - (BOOL)fail:(NSString *)message {
-    self.failure = message;
+    @synchronized (self) {
+        if (!self.failure) self.failure = message;
+        self.aborted = YES;
+    }
     return NO;
+}
+
+- (void)addProgress:(int64_t)units {
+    @synchronized (self) {
+        self.task.progress.completedUnitCount += units;
+    }
 }
 
 // The pack is installed straight into its final folder. A visible marker file (install-in-progress.txt) with the pack identity keeps an
@@ -179,13 +195,19 @@ static BOOL VersionToken(NSString *s) {
 
 - (void)skip:(NSString *)item reason:(NSString *)reason {
     NSString *line = [NSString stringWithFormat:@"%@\n%@", item, reason];
-    [self.skipped addObject:line];
+    @synchronized (self.skipped) {
+        [self.skipped addObject:line];
+    }
     NSLog(@"[CurseForge] Skipped: %@", line);
 }
 
 - (BOOL)fetch:(NSString *)address to:(NSString *)path hash:(NSString *)hash size:(int64_t)size item:(NSString *)item {
+    return [self fetch:address to:path hash:hash size:size item:item attempt:0];
+}
+
+- (BOOL)fetch:(NSString *)address to:(NSString *)path hash:(NSString *)hash size:(int64_t)size item:(NSString *)item attempt:(int)attempt {
     NSURL *url = [NSURL URLWithString:address];
-    if (self.task.progress.cancelled || ![url.scheme isEqual:@"https"] || !url.host.length ||
+    if (self.task.progress.cancelled || self.aborted || ![url.scheme isEqual:@"https"] || !url.host.length ||
         (hash && hash.length != 40)) return NO;
     NSFileManager *fm = NSFileManager.defaultManager;
     NSError *error;
@@ -194,7 +216,7 @@ static BOOL VersionToken(NSString *s) {
     if ([fm fileExistsAtPath:path]) {
         // Left over from an interrupted install, keep it when it is intact
         if (hash && [[ModrinthModInstallation sha1ForFile:path error:nil] isEqual:hash.lowercaseString]) {
-            self.task.progress.completedUnitCount += MAX(size, 1);
+            [self addProgress:MAX(size, 1)];
             return !self.task.progress.cancelled;
         }
         [fm removeItemAtPath:path error:nil];
@@ -223,18 +245,28 @@ static BOOL VersionToken(NSString *s) {
     [download resume];
     int64_t previous = 0;
     while (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC))) {
-        if (self.task.progress.cancelled) [download cancel];
+        if (self.task.progress.cancelled || self.aborted) [download cancel];
         int64_t bytes = MIN(units, download.countOfBytesReceived);
         if (bytes > previous) {
-            self.task.progress.completedUnitCount += bytes - previous;
+            [self addProgress:bytes - previous];
             previous = bytes;
         }
     }
-    if (self.task.progress.cancelled) return NO;
+    if (self.task.progress.cancelled || self.aborted) return NO;
     NSString *actual = saved && hash ? [ModrinthModInstallation sha1ForFile:path error:&error] : nil;
     if (!saved || (hash && ![actual isEqual:hash.lowercaseString])) {
         NSString *reason = networkError.localizedDescription ?: error.localizedDescription ?: localize(@"pack.integrity", nil);
         if (status && status != 200) reason = [NSString stringWithFormat:@"HTTP %ld", (long)status];
+        // Many downloads at once can hit a busy or rate limiting server, try those again before giving up
+        NSInteger code = networkError.code;
+        BOOL transient = status == 429 || status >= 500 || ([networkError.domain isEqual:NSURLErrorDomain] &&
+            (code == NSURLErrorTimedOut || code == NSURLErrorNetworkConnectionLost || code == NSURLErrorCannotConnectToHost));
+        if (item && transient && attempt < 2) {
+            [fm removeItemAtPath:path error:nil];
+            [self addProgress:-previous];
+            [NSThread sleepForTimeInterval:1.5 * (attempt + 1)];
+            return [self fetch:address to:path hash:hash size:size item:item attempt:attempt + 1];
+        }
         // The archive, loader and local storage must succeed. Only individual content is optional here.
         BOOL storageFailure = error || (networkError && (![networkError.domain isEqual:NSURLErrorDomain] ||
             networkError.code == NSURLErrorCannotWriteToFile || networkError.code == NSURLErrorCannotCreateFile));
@@ -244,7 +276,7 @@ static BOOL VersionToken(NSString *s) {
         [self skip:item reason:reason];
     }
     // Account for skipped bytes too. The final unit stays reserved until profile commit.
-    self.task.progress.completedUnitCount += units - previous;
+    [self addProgress:units - previous];
     return !self.task.progress.cancelled;
 }
 
@@ -377,11 +409,32 @@ static BOOL VersionToken(NSString *s) {
         self.task.textProgress.totalUnitCount += self.plannedBytes;
         self.task.progress.totalUnitCount += self.plannedBytes;
     }
-    for (NSDictionary *job in jobs) @autoreleasepool {
-        NSDictionary *file = job[@"file"];
-        if (![self fetch:file[@"url"] to:[self.stage stringByAppendingPathComponent:job[@"path"]]
-                   hash:file[@"hashes"][@"sha1"] size:[file[@"size"] longLongValue] item:job[@"item"]]) return NO;
+    // Start the biggest files first so they don't hold up the end
+    NSArray *ordered = [jobs sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        int64_t first = [a[@"file"][@"size"] longLongValue], second = [b[@"file"][@"size"] longLongValue];
+        return first < second ? NSOrderedDescending : first > second ? NSOrderedAscending : NSOrderedSame;
+    }];
+    dispatch_semaphore_t slots = dispatch_semaphore_create(ParallelDownloads);
+    dispatch_group_t group = dispatch_group_create();
+    dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    for (NSDictionary *job in ordered) {
+        dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
+        if (self.aborted || self.task.progress.cancelled) {
+            dispatch_semaphore_signal(slots);
+            break;
+        }
+        dispatch_group_async(group, queue, ^{
+            @autoreleasepool {
+                NSDictionary *file = job[@"file"];
+                if (![self fetch:file[@"url"] to:[self.stage stringByAppendingPathComponent:job[@"path"]]
+                           hash:file[@"hashes"][@"sha1"] size:[file[@"size"] longLongValue] item:job[@"item"]])
+                    self.aborted = YES;
+            }
+            dispatch_semaphore_signal(slots);
+        });
     }
+    dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+    if (self.aborted || self.task.progress.cancelled) return NO;
     self.plannedBytes = 0;
     return YES;
 }
