@@ -37,6 +37,7 @@ static BOOL VersionToken(NSString *s) {
 @property NSURLSession *session;
 @property PLProfiles *profiles;
 @property int64_t plannedBytes;
+@property NSMutableArray<NSString *> *skipped;
 @property BOOL prompted;
 @end
 
@@ -62,6 +63,7 @@ static BOOL VersionToken(NSString *s) {
     }
     CurseForgePack *pack = [self new];
     pack.api = api;
+    pack.skipped = [NSMutableArray array];
     pack.task = task;
     pack.root = [@(getenv("GAME_DIR")) stringByResolvingSymlinksInPath];
     pack.stage = [pack.root stringByAppendingPathComponent:[@".install-" stringByAppendingString:NSUUID.UUID.UUIDString]];
@@ -73,14 +75,21 @@ static BOOL VersionToken(NSString *s) {
     });
     NSError *error;
     BOOL created = [fm createDirectoryAtPath:pack.stage withIntermediateDirectories:NO attributes:nil error:&error];
-    BOOL ok = created && (!url || [pack fetch:url to:path hash:hash size:size]) && [pack unpack:path];
+    BOOL ok = created && (!url || [pack fetch:url to:path hash:hash size:size item:nil]) && [pack unpack:path];
     [pack.session invalidateAndCancel];
     if (created && !ok) [fm removeItemAtPath:pack.stage error:nil];
     [fm removeItemAtPath:path error:nil]; // Files picker supplied a private copy.
     if (pack.loaderTemp) [fm removeItemAtPath:pack.loaderTemp error:nil];
     dispatch_async(dispatch_get_main_queue(), ^{
         task.canCancelPack = NO;
-        if (ok) task.progress.completedUnitCount = task.progress.totalUnitCount;
+        if (ok) {
+            if (pack.skipped.count) {
+                task.skippedPackReport = [NSString stringWithFormat:localize(@"pack.skipped.summary", nil),
+                    pack.profiles.selectedProfileName, (unsigned long)pack.skipped.count,
+                    [pack.skipped componentsJoinedByString:@"\n\n"]];
+            }
+            task.progress.completedUnitCount = task.progress.totalUnitCount;
+        }
         else if (task.progress.cancelled) task.handleError();
         else [task finishDownloadWithErrorString:pack.failure ?: error.localizedDescription ?: localize(@"pack.invalid", nil)];
     });
@@ -92,7 +101,7 @@ static BOOL VersionToken(NSString *s) {
 }
 
 // Only the background worker waits. UIKit and URL session callbacks remain free to run.
-- (BOOL)confirm:(NSString *)message key:(BOOL)key {
+- (BOOL)requestKey {
     dispatch_semaphore_t answered = dispatch_semaphore_create(0);
     __block BOOL accepted = NO;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -104,13 +113,8 @@ static BOOL VersionToken(NSString *s) {
         };
         if (!vc.view.window || self.task.progress.cancelled || [vc isKindOfClass:UIAlertController.class]) {
             reply(NO);
-        } else if (key) {
-            [CurseForgeAPI promptForKeyFrom:vc completion:reply];
         } else {
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"CurseForge" message:message preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:^(UIAlertAction *a){ reply(NO); }]];
-            [alert addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ reply(YES); }]];
-            [vc presentViewController:alert animated:YES completion:nil];
+            [CurseForgeAPI promptForKeyFrom:vc completion:reply];
         }
     });
     if (dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_SEC)) || !accepted)
@@ -118,7 +122,13 @@ static BOOL VersionToken(NSString *s) {
     return !self.task.progress.cancelled;
 }
 
-- (BOOL)fetch:(NSString *)address to:(NSString *)path hash:(NSString *)hash size:(int64_t)size {
+- (void)skip:(NSString *)item reason:(NSString *)reason {
+    NSString *line = [NSString stringWithFormat:@"%@\n%@", item, reason];
+    [self.skipped addObject:line];
+    NSLog(@"[CurseForge] Skipped: %@", line);
+}
+
+- (BOOL)fetch:(NSString *)address to:(NSString *)path hash:(NSString *)hash size:(int64_t)size item:(NSString *)item {
     NSURL *url = [NSURL URLWithString:address];
     if (self.task.progress.cancelled || ![url.scheme isEqual:@"https"] || !url.host.length ||
         (hash && hash.length != 40)) return NO;
@@ -129,9 +139,11 @@ static BOOL VersionToken(NSString *s) {
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block NSError *networkError;
     __block BOOL saved = NO;
+    __block NSInteger status = 0;
     NSURLSessionDownloadTask *download = [self.session downloadTaskWithURL:url completionHandler:^(NSURL *temp, NSURLResponse *response, NSError *err) {
         networkError = err;
-        if (!err && temp && [(NSHTTPURLResponse *)response statusCode] == 200 && [response.URL.scheme isEqual:@"https"])
+        status = [(NSHTTPURLResponse *)response statusCode];
+        if (!err && temp && status == 200 && [response.URL.scheme isEqual:@"https"])
             saved = [fm moveItemAtURL:temp toURL:[NSURL fileURLWithPath:path] error:&networkError];
         dispatch_semaphore_signal(done);
     }];
@@ -155,8 +167,20 @@ static BOOL VersionToken(NSString *s) {
             previous = bytes;
         }
     }
-    if (!saved || (hash && ![[ModrinthModInstallation sha1ForFile:path error:&error] isEqual:hash.lowercaseString]))
-        return [self fail:[NSString stringWithFormat:@"%@ — %@", path.lastPathComponent, networkError.localizedDescription ?: error.localizedDescription ?: localize(@"pack.integrity", nil)]];
+    if (self.task.progress.cancelled) return NO;
+    NSString *actual = saved && hash ? [ModrinthModInstallation sha1ForFile:path error:&error] : nil;
+    if (!saved || (hash && ![actual isEqual:hash.lowercaseString])) {
+        NSString *reason = networkError.localizedDescription ?: error.localizedDescription ?: localize(@"pack.integrity", nil);
+        if (status && status != 200) reason = [NSString stringWithFormat:@"HTTP %ld", (long)status];
+        // The archive, loader and local storage must succeed. Only individual content is optional here.
+        BOOL storageFailure = error || (networkError && (![networkError.domain isEqual:NSURLErrorDomain] ||
+            networkError.code == NSURLErrorCannotWriteToFile || networkError.code == NSURLErrorCannotCreateFile));
+        if (!item || storageFailure)
+            return [self fail:[NSString stringWithFormat:@"%@ — %@", path.lastPathComponent, reason]];
+        if (saved && ![fm removeItemAtPath:path error:&error]) return [self fail:error.localizedDescription];
+        [self skip:item reason:reason];
+    }
+    // Account for skipped bytes too. The final unit stays reserved until profile commit.
     self.task.progress.completedUnitCount += units - previous;
     return !self.task.progress.cancelled;
 }
@@ -213,7 +237,7 @@ static BOOL VersionToken(NSString *s) {
             NSInteger code = self.api.lastHTTPStatus;
             if ((code == 401 || code == 403) && !self.prompted) {
                 self.prompted = YES;
-                if ([self confirm:nil key:YES]) records = [self.api packRecords:batch files:files];
+                if ([self requestKey]) records = [self.api packRecords:batch files:files];
             }
             if (!records) {
                 self.failure = self.api.lastError.localizedDescription;
@@ -240,13 +264,13 @@ static BOOL VersionToken(NSString *s) {
     }
     if (!CurseForgeAPI.isConfigured) {
         self.prompted = YES;
-        if (![self confirm:nil key:YES]) return NO;
+        if (![self requestKey]) return NO;
     }
     NSDictionary *metadata = [self records:ids.array files:YES];
     if (!metadata) return NO;
     NSDictionary *mods = [self records:projects.array files:NO];
     if (!mods) return NO;
-    NSMutableArray *jobs = [NSMutableArray array], *skipped = [NSMutableArray array];
+    NSMutableArray *jobs = [NSMutableArray array];
     NSMutableSet *paths = [NSMutableSet set];
     for (NSDictionary *entry in files) {
         NSNumber *pid = entry[@"projectID"], *fid = entry[@"fileID"];
@@ -256,20 +280,31 @@ static BOOL VersionToken(NSString *s) {
         NSString *name = StringValue(file[@"filename"]);
         NSString *folder = mod ? [self.api folderForClass:mod[@"classId"]] : nil;
         NSString *ext = [folder isEqual:@"mods"] ? @"jar" : @"zip";
+        NSString *project = StringValue(mod[@"name"]);
+        NSString *website = [mod[@"links"] isKindOfClass:NSDictionary.class] ? StringValue(mod[@"links"][@"websiteUrl"]) : @"";
+        NSURL *site = [NSURL URLWithString:website];
+        BOOL knownSite = [site.scheme isEqual:@"https"] && ([site.host isEqual:@"www.curseforge.com"] || [site.host isEqual:@"curseforge.com"]);
+        NSString *link = knownSite ? [[site URLByAppendingPathComponent:@"files"] URLByAppendingPathComponent:fid.stringValue].absoluteString :
+            [NSString stringWithFormat:@"https://www.curseforge.com/projects/%@", pid];
+        NSString *destination = folder && SafeRelative(name) && ![name containsString:@"/"] ?
+            [folder stringByAppendingPathComponent:name] : (folder ?: @"");
+        NSString *kind = localize([entry[@"required"] isEqual:@NO] ? @"pack.skipped.optional" : @"pack.skipped.required", nil);
+        NSString *item = [NSString stringWithFormat:@"%@ · %@ (%@ / %@)\n%@%@%@", kind,
+            project.length ? project : (name.length ? name : @"CurseForge"), pid, fid,
+            destination, destination.length ? @"\n" : @"", link];
+        NSURL *url = [NSURL URLWithString:StringValue(file[@"url"])];
         if (![mod[@"gameId"] isEqual:@432] || ![raw[@"modId"] isEqual:pid] || !folder ||
             [version[@"downloadUnavailable"] boolValue] || !SafeRelative(name) || [name containsString:@"/"] ||
+            ![url.scheme isEqual:@"https"] || !url.host.length ||
             ![name.pathExtension.lowercaseString isEqual:ext] || [file[@"hashes"][@"sha1"] length] != 40) {
-            NSString *label = [NSString stringWithFormat:@"%@ (%@ / %@)", StringValue(mod[@"name"]), pid, fid];
-            if ([entry[@"required"] isEqual:@NO]) { [skipped addObject:label]; continue; }
-            NSString *link = [mod[@"links"] isKindOfClass:NSDictionary.class] ? StringValue(mod[@"links"][@"websiteUrl"]) : @"";
-            return [self fail:[NSString stringWithFormat:localize(@"pack.unavailable", nil), label, link]];
+            [self skip:item reason:localize(@"pack.skipped.unavailable", nil)];
+            continue;
         }
         NSString *relative = [folder stringByAppendingPathComponent:name];
         if ([paths containsObject:relative.lowercaseString]) return NO;
         [paths addObject:relative.lowercaseString];
-        [jobs addObject:@{@"file":file, @"path":relative}];
+        [jobs addObject:@{@"file":file, @"path":relative, @"item":item}];
     }
-    if (skipped.count && ![self confirm:[NSString stringWithFormat:localize(@"pack.optional", nil), [skipped componentsJoinedByString:@"\n"]] key:NO]) return NO;
     for (NSDictionary *job in jobs) {
         int64_t size = MAX(1, [job[@"file"][@"size"] longLongValue]);
         if (size >= INT64_MAX - self.plannedBytes - self.task.progress.totalUnitCount) return NO;
@@ -282,7 +317,7 @@ static BOOL VersionToken(NSString *s) {
     for (NSDictionary *job in jobs) @autoreleasepool {
         NSDictionary *file = job[@"file"];
         if (![self fetch:file[@"url"] to:[self.stage stringByAppendingPathComponent:job[@"path"]]
-                   hash:file[@"hashes"][@"sha1"] size:[file[@"size"] longLongValue]]) return NO;
+                   hash:file[@"hashes"][@"sha1"] size:[file[@"size"] longLongValue] item:job[@"item"]]) return NO;
     }
     self.plannedBytes = 0;
     return YES;
@@ -354,7 +389,7 @@ static BOOL VersionToken(NSString *s) {
         NSString *source = loaderPath;
         if (![NSFileManager.defaultManager fileExistsAtPath:loaderPath]) {
             self.loaderTemp = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
-            if (![self fetch:self.loaderURL to:self.loaderTemp hash:nil size:0]) return NO;
+            if (![self fetch:self.loaderURL to:self.loaderTemp hash:nil size:0 item:nil]) return NO;
             source = self.loaderTemp;
         }
         NSDictionary *loader = parseJSONFromFile(source);

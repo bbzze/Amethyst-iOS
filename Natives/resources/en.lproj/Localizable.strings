@@ -507,8 +507,11 @@
 "pack.no_versions" = "No downloadable CurseForge client ZIP with a SHA-1 checksum was found.";
 "pack.loader" = "This pack needs %@ for Minecraft %@. Install the matching loader first, then retry. Unsupported loaders cannot be imported.";
 "pack.integrity" = "The file could not be downloaded or verified.";
-"pack.unavailable" = "Required content is unavailable, restricted or unsupported. Check the project and try again.\n%@\n%@";
-"pack.optional" = "Continue without these unavailable optional files?\n%@";
+"pack.skipped.title" = "Import complete with missing files";
+"pack.skipped.summary" = "%@ — Skipped files: %lu. Download missing required files before launching. Copy this list for the links and file IDs.\n\n%@";
+"pack.skipped.required" = "Required";
+"pack.skipped.optional" = "Optional";
+"pack.skipped.unavailable" = "Unavailable, restricted or unsupported";
 "pack.rate" = "CurseForge is limiting requests. Wait a few minutes and try again.";
 "pack.key" = "CurseForge rejected the API key. Check the key in Settings and retry.";
 "backup.title" = "Export Folder as ZIP";

@@ -387,6 +387,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
         if (!progress.finished || !self.task.progress.finished) return;
         [self.task.progress removeObserver:self forKeyPath:@"fractionCompleted" context:ProgressObserverContext];
+        NSString *report = self.task.skippedPackReport;
         [self.progressVC dismissModalViewControllerAnimated:NO];
         self.progressVC = nil;
 
@@ -401,6 +402,18 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         }
         self.task = nil;
         [self setInteractionEnabled:YES forDownloading:YES];
+        if (report.length) {
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:localize(@"pack.skipped.title", nil)
+                message:report preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:localize(@"Copy", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                UIPasteboard.generalPasteboard.string = report;
+            }]];
+            [alert addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleCancel handler:nil]];
+            UIViewController *presenter = self;
+            while (presenter.presentedViewController && !presenter.presentedViewController.isBeingDismissed)
+                presenter = presenter.presentedViewController;
+            [presenter presentViewController:alert animated:YES completion:nil];
+        }
     });
 }
 

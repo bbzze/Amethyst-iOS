@@ -13,6 +13,7 @@
 
 @property(nonatomic, weak) UIViewController *packPresenter;
 @property(nonatomic) BOOL canCancelPack;
+@property(nonatomic, copy) NSString *skippedPackReport;
 - (void)prepareForDownload;
 - (BOOL)checkAccessWithDialog:(BOOL)show;
 - (void)downloadVersion:(NSDictionary *)version;
