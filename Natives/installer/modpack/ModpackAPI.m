@@ -37,11 +37,18 @@
 
 - (id)requestEndpoint:(NSString *)endpoint params:(NSDictionary *)params post:(BOOL)post {
     self.lastError = nil;
+    self.lastHTTPStatus = 0;
     __block id result;
     dispatch_group_t group = dispatch_group_create();
     dispatch_group_enter(group);
     NSString *url = [self.baseURL stringByAppendingPathComponent:endpoint];
     AFHTTPSessionManager *manager = [AFHTTPSessionManager manager];
+    if ([self.baseURL hasPrefix:@"https://api.curseforge.com/"]) {
+        // Never forward the personal API key to a different host.
+        [manager setTaskWillPerformHTTPRedirectionBlock:^NSURLRequest *(NSURLSession *session, NSURLSessionTask *task, NSURLResponse *response, NSURLRequest *request) {
+            return [request.URL.host isEqual:@"api.curseforge.com"] && [request.URL.scheme isEqual:@"https"] ? request : nil;
+        }];
+    }
     if (post) manager.requestSerializer = [AFJSONRequestSerializer serializer];
     manager.requestSerializer.timeoutInterval = 30;
     if ([self.baseURL containsString:@"api.modrinth.com"]) {
@@ -52,7 +59,14 @@
         dispatch_group_leave(group);
     };
     void (^failure)(NSURLSessionDataTask *, NSError *) = ^(NSURLSessionDataTask *operation, NSError *error) {
+        NSHTTPURLResponse *response = (NSHTTPURLResponse *)operation.response;
+        self.lastHTTPStatus = response.statusCode;
         self.lastError = error;
+        if ([self.baseURL hasPrefix:@"https://api.curseforge.com/"]) {
+            NSString *key = @{@401:@"pack.key", @403:@"pack.key", @429:@"pack.rate"}[@(response.statusCode)];
+            if (key) self.lastError = [NSError errorWithDomain:@"CurseForge" code:response.statusCode
+                userInfo:@{NSLocalizedDescriptionKey:localize(key, nil)}];
+        }
         dispatch_group_leave(group);
     };
     if (post) [manager POST:url parameters:params headers:self.requestHeaders progress:nil success:success failure:failure];

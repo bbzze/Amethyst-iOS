@@ -1,4 +1,7 @@
-#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+#import "utils.h"
+#import "ios_uikit_bridge.h"
+#import "CurseForgePack.h"
 #import "CurseForgeAPI.h"
 #import "ModrinthSearchFilters.h"
 #import <Security/Security.h>
@@ -146,7 +149,7 @@ static NSNumber *CFLoader(NSDictionary *filters) {
         else [versions addObject:game];
     }
     NSDictionary *download = @{@"filename": CFString(file[@"fileName"]), @"url": CFString(file[@"downloadUrl"]), @"size": [file[@"fileLength"] isKindOfClass:NSNumber.class] ? file[@"fileLength"] : @0, @"hashes": @{@"sha1": sha1}, @"primary": @YES};
-    BOOL available = [file[@"isAvailable"] boolValue] && ![file[@"isServerPack"] boolValue] && ![file[@"isEarlyAccessContent"] boolValue] && CFString(file[@"downloadUrl"]).length;
+    BOOL available = [file[@"isAvailable"] isEqual:@YES] && ![file[@"isServerPack"] isEqual:@YES] && ![file[@"isEarlyAccessContent"] isEqual:@YES] && CFString(file[@"downloadUrl"]).length;
     NSMutableArray *dependencies = [NSMutableArray new];
     for (id dep in [file[@"dependencies"] isKindOfClass:NSArray.class] ? file[@"dependencies"] : @[]) {
         if (![dep isKindOfClass:NSDictionary.class]) continue;
@@ -182,5 +185,74 @@ static NSNumber *CFLoader(NSDictionary *filters) {
 - (NSDictionary *)versionForID:(NSString *)versionID projectID:(NSString *)projectID {
     id response = [self getEndpoint:[NSString stringWithFormat:@"mods/%@/files/%@", projectID, versionID] params:nil];
     return [response isKindOfClass:NSDictionary.class] ? [self.class versionFromFile:response[@"data"]] : nil;
+}
+
++ (void)promptForKeyFrom:(UIViewController *)presenter completion:(void (^)(BOOL))completion {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:localize(@"preference.title.curseforge_api_key", nil) message:localize(@"preference.description.curseforge_api_key", nil) preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.secureTextEntry = YES; field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.textContentType = @"";
+        field.placeholder = [CurseForgeAPI isConfigured] ? localize(@"content.curseforge.key_present", nil) : localize(@"content.curseforge.key_placeholder", nil);
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) { if (completion) completion(NO); }]];
+    __weak UIAlertController *weakAlert = alert;
+    [alert addAction:[UIAlertAction actionWithTitle:localize(@"Save", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *key = [weakAlert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (!key.length) { if (completion) completion(NO); return; }
+        NSError *error;
+        BOOL saved = [CurseForgeAPI setAPIKey:key error:&error] && self.isConfigured;
+        if (error) showDialog(localize(@"Error", nil), error.localizedDescription);
+        if (completion) completion(saved);
+    }]];
+    if (!completion && [CurseForgeAPI isConfigured]) [alert addAction:[UIAlertAction actionWithTitle:localize(@"content.curseforge.remove_key", nil) style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        NSError *error;
+        if (![CurseForgeAPI setAPIKey:@"" error:&error]) showDialog(localize(@"Error", nil), error.localizedDescription);
+    }]];
+    [presenter presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)loadDetailsOfMod:(NSMutableDictionary *)item {
+    NSArray *versions = [self versionsForProject:item[@"id"] filters:@{@"contentType": @"modpack"}];
+    if (!versions) return;
+    NSMutableDictionary *fields = [NSMutableDictionary dictionary];
+    for (NSString *key in @[@"versionNames", @"mcVersionNames", @"versionUrls", @"versionSizes", @"versionHashes", @"fileIDs"])
+        fields[key] = [NSMutableArray array];
+    for (NSDictionary *version in versions) {
+        NSDictionary *file = [version[@"files"] firstObject];
+        NSString *hash = file[@"hashes"][@"sha1"];
+        if ([version[@"downloadUnavailable"] boolValue] || ![version[@"project_id"] isEqual:item[@"id"]] ||
+            ![[file[@"filename"] pathExtension].lowercaseString isEqual:@"zip"] ||
+            ![file[@"url"] hasPrefix:@"https://"] || hash.length != 40) continue;
+        [fields[@"versionNames"] addObject:version[@"name"]];
+        [fields[@"mcVersionNames"] addObject:[version[@"game_versions"] componentsJoinedByString:@", "]];
+        [fields[@"versionUrls"] addObject:file[@"url"]];
+        [fields[@"versionSizes"] addObject:file[@"size"]];
+        [fields[@"versionHashes"] addObject:hash.lowercaseString];
+        [fields[@"fileIDs"] addObject:version[@"id"]];
+    }
+    if (![fields[@"fileIDs"] count]) {
+        self.lastError = [NSError errorWithDomain:@"CurseForge" code:3 userInfo:@{NSLocalizedDescriptionKey:localize(@"pack.no_versions", nil)}];
+        return;
+    }
+    [item addEntriesFromDictionary:fields];
+    item[@"versionDetailsLoaded"] = @YES;
+}
+
+- (NSArray *)packRecords:(NSArray *)ids files:(BOOL)files {
+    return [self listFromResponse:[self postEndpoint:files ? @"mods/files" : @"mods"
+                                            params:@{(files ? @"fileIds" : @"modIds"):ids}]];
+}
+
+- (NSString *)folderForClass:(NSNumber *)classID {
+    for (NSString *type in @[@"mod", @"resourcepack", @"shader"]) {
+        if ([[self classIDForType:type] isEqual:classID])
+            return @{@"mod":@"mods", @"resourcepack":@"resourcepacks", @"shader":@"shaderpacks"}[type];
+    }
+    return nil;
+}
+
+- (void)downloader:(MinecraftResourceDownloadTask *)task submitDownloadTasksFromPackage:(NSString *)path toPath:(NSString *)unused {
+    [CurseForgePack install:path api:self task:task];
 }
 @end

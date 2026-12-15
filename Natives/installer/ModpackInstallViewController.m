@@ -5,21 +5,20 @@
 #import "UIKit+hook.h"
 #import "WFWorkflowProgressView.h"
 #import "modpack/ModrinthAPI.h"
-#import "config.h"
+#import "modpack/CurseForgeAPI.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
 #include <dlfcn.h>
-
-#define kCurseForgeGameIDMinecraft 432
-#define kCurseForgeClassIDModpack 4471
-#define kCurseForgeClassIDMod 6
 
 @interface ModpackInstallViewController()<UIContextMenuInteractionDelegate>
 @property(nonatomic) UISearchController *searchController;
 @property(nonatomic) UIMenu *currentMenu;
 @property(nonatomic) NSMutableArray *list;
 @property(nonatomic) NSMutableDictionary *filters;
-@property ModrinthAPI *modrinth;
+@property ModpackAPI *provider;
+@property UISegmentedControl *selectorView;
+@property NSUInteger generation;
+@property BOOL busy, retriedKey;
 @end
 
 @implementation ModpackInstallViewController
@@ -27,38 +26,74 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
 
-    //NSString *curseforgeAPIKey = CONFIG_CURSEFORGE_API_KEY;
+
     self.searchController = [[UISearchController alloc] initWithSearchResultsController:nil];
     self.searchController.searchResultsUpdater = self;
     self.searchController.obscuresBackgroundDuringPresentation = NO;
     self.navigationItem.searchController = self.searchController;
-    self.modrinth = [ModrinthAPI new];
-    self.filters = @{
-        @"isModpack": @(YES),
-        @"name": @" "
-        // mcVersion
-    }.mutableCopy;
+    self.selectorView = [[UISegmentedControl alloc] initWithItems:@[@"Modrinth", @"CurseForge"]];
+    self.selectorView.selectedSegmentIndex = 0;
+    [self.selectorView addTarget:self action:@selector(changeProvider) forControlEvents:UIControlEventValueChanged];
+    self.navigationItem.titleView = self.selectorView;
+    [self changeProvider];
+}
+
+- (void)changeProvider {
+    if (self.selectorView.selectedSegmentIndex && !CurseForgeAPI.isConfigured) {
+        self.selectorView.selectedSegmentIndex = 0;
+        [CurseForgeAPI promptForKeyFrom:self completion:^(BOOL saved) {
+            if (saved) {
+                self.selectorView.selectedSegmentIndex = 1;
+                [self changeProvider];
+            }
+        }];
+        return;
+    }
+    self.retriedKey = NO;
+    self.filters = [@{@"isModpack":@YES} mutableCopy];
+    self.list = nil;
+    [self.tableView reloadData];
     [self updateSearchResults];
 }
 
 - (void)loadSearchResultsWithPrevList:(BOOL)prevList {
-    NSString *name = self.searchController.searchBar.text;
-    if (!prevList && [self.filters[@"name"] isEqualToString:name]) {
-        return;
-    }
-
+    NSString *name = self.searchController.searchBar.text ?: @"";
+    if (prevList ? self.busy : [self.filters[@"name"] isEqual:name]) return;
+    self.filters[@"name"] = name;
+    NSDictionary *filters = self.filters.copy;
+    NSMutableArray *previous = prevList ? self.list : nil;
+    ModpackAPI *provider = self.selectorView.selectedSegmentIndex ? (ModpackAPI *)[CurseForgeAPI new] : [ModrinthAPI new];
+    self.provider = provider;
+    NSUInteger generation = ++self.generation;
     [self switchToLoadingState];
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        self.filters[@"name"] = name;
-        self.list = [self.modrinth searchModWithFilters:self.filters previousPageResult:prevList ? self.list : nil];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSMutableArray *results = [provider searchModWithFilters:filters previousPageResult:previous];
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (self.list) {
-                [self switchToReadyState];
-                [self.tableView reloadData];
-            } else {
-                showDialog(localize(@"Error", nil), self.modrinth.lastError.localizedDescription);
-                [self actionClose];
+            if (generation != self.generation) return;
+            [self switchToReadyState];
+            if (!results) {
+                [self.filters removeObjectForKey:@"name"];
+                provider.reachedLastPage = YES;
+                if ([provider isKindOfClass:CurseForgeAPI.class] && !self.retriedKey &&
+                    (provider.lastHTTPStatus == 401 || provider.lastHTTPStatus == 403 || !CurseForgeAPI.isConfigured)) {
+                    self.retriedKey = YES;
+                    [CurseForgeAPI promptForKeyFrom:self completion:^(BOOL saved) {
+                        if (generation != self.generation) return;
+                        if (saved) [self loadSearchResultsWithPrevList:prevList];
+                        else {
+                            self.selectorView.selectedSegmentIndex = 0;
+                            [self changeProvider];
+                        }
+                    }];
+                    return;
+                }
+                showDialog(localize(@"Error", nil), provider.lastError.localizedDescription ?: localize(@"content.invalid_response", nil));
+                return;
             }
+            self.retriedKey = NO;
+            if (results.count == previous.count) provider.reachedLastPage = YES;
+            self.list = results;
+            [self.tableView reloadData];
         });
     });
 }
@@ -77,6 +112,7 @@
 }
 
 - (void)switchToLoadingState {
+    self.busy = YES;
     UIActivityIndicatorView *indicator = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:indicator];
     [indicator startAnimating];
@@ -85,8 +121,7 @@
 }
 
 - (void)switchToReadyState {
-    UIActivityIndicatorView *indicator = (id)self.navigationItem.rightBarButtonItem.customView;
-    [indicator stopAnimating];
+    self.busy = NO;
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(actionClose)];
     self.navigationController.modalInPresentation = NO;
     self.tableView.allowsSelection = YES;
@@ -132,7 +167,7 @@
     UIImage *fallbackImage = [UIImage imageNamed:@"DefaultProfile"];
     [cell.imageView setImageWithURL:[NSURL URLWithString:item[@"imageUrl"]] placeholderImage:fallbackImage];
 
-    if (!self.modrinth.reachedLastPage && indexPath.row == self.list.count-1) {
+    if (!self.provider.reachedLastPage && indexPath.row == self.list.count-1) {
         [self loadSearchResultsWithPrevList:YES];
     }
 
@@ -142,6 +177,9 @@
 - (void)showDetails:(NSDictionary *)details atIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:indexPath];
 
+    __weak typeof(self) weakSelf = self;
+    ModpackAPI *provider = self.provider;
+    UIImage *icon = cell.imageView.image;
     NSMutableArray<UIAction *> *menuItems = [[NSMutableArray alloc] init];
     [details[@"versionNames"] enumerateObjectsUsingBlock:
     ^(NSString *name, NSUInteger i, BOOL *stop) {
@@ -154,10 +192,16 @@
             actionWithTitle:nameWithVersion
             image:nil identifier:nil
             handler:^(UIAction *action) {
-            [self actionClose];
-            NSString *tmpIconPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"icon.png"];
-                [UIImagePNGRepresentation([cell.imageView.image _imageWithSize:CGSizeMake(40, 40)]) writeToFile:tmpIconPath atomically:YES];
-            [self.modrinth installModpackFromDetail:self.list[indexPath.row] atIndex:i];
+            ModpackInstallViewController *owner = weakSelf;
+            if (provider != owner.provider) return;
+            owner.currentMenu = nil;
+            [owner.navigationController dismissViewControllerAnimated:YES completion:^{
+                if ([provider isKindOfClass:ModrinthAPI.class]) {
+                    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"icon.png"];
+                    [UIImagePNGRepresentation([icon _imageWithSize:CGSizeMake(40, 40)]) writeToFile:path atomically:YES];
+                }
+                [provider installModpackFromDetail:details atIndex:i];
+            }];
         }]];
     }];
 
@@ -175,14 +219,19 @@
     }
     [tableView deselectRowAtIndexPath:indexPath animated:NO];
     [self switchToLoadingState];
-dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        [self.modrinth loadDetailsOfMod:self.list[indexPath.row]];
+    NSUInteger generation = ++self.generation;
+    ModpackAPI *provider = self.provider;
+    NSMutableDictionary *detail = item.mutableCopy;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        [provider loadDetailsOfMod:detail];
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (generation != self.generation) return;
             [self switchToReadyState];
-            if ([item[@"versionDetailsLoaded"] boolValue]) {
-                [self showDetails:item atIndexPath:indexPath];
+            if ([detail[@"versionDetailsLoaded"] boolValue]) {
+                self.list[indexPath.row] = detail;
+                [self showDetails:detail atIndexPath:indexPath];
             } else {
-                showDialog(localize(@"Error", nil), self.modrinth.lastError.localizedDescription);
+                showDialog(localize(@"Error", nil), self.provider.lastError.localizedDescription);
             }
         });
     });

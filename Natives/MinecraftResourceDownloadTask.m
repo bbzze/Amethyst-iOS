@@ -3,6 +3,8 @@
 #import "authenticator/BaseAuthenticator.h"
 #import "installer/modpack/ModpackAPI.h"
 #import "installer/modpack/ModrinthAPI.h"
+#import "installer/modpack/CurseForgeAPI.h"
+#import "installer/modpack/CurseForgePack.h"
 #import "AFNetworking.h"
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
@@ -267,7 +269,11 @@
 #pragma mark - Modpack installation
 
 - (void)downloadModpackFromAPI:(ModpackAPI *)api detail:(NSDictionary *)modDetail atIndex:(NSUInteger)selectedVersion {
-    [self prepareForDownload];
+    if (!self.progress) [self prepareForDownload];
+    if ([api isKindOfClass:CurseForgeAPI.class]) {
+        [CurseForgePack download:modDetail index:selectedVersion api:(CurseForgeAPI *)api task:self];
+        return;
+    }
 
     NSString *url = modDetail[@"versionUrls"][selectedVersion];
     NSUInteger size = [modDetail[@"versionSizes"][selectedVersion] unsignedLongLongValue];
@@ -284,17 +290,33 @@
 }
 
 - (void)installModpackFromFile:(NSString *)packagePath {
-    [self prepareForDownload];
+    if (!self.progress) [self prepareForDownload];
 
     NSError *error;
     UZKArchive *archive = [[UZKArchive alloc] initWithPath:packagePath error:&error];
-    if (error) {
-        [self finishDownloadWithErrorString:[NSString stringWithFormat:localize(@"content.modpack.error_open", nil), error.localizedDescription]];
+    if (!archive || error) {
+        [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
+        [self finishDownloadWithErrorString:[NSString stringWithFormat:localize(@"content.modpack.error_open", nil), error.localizedDescription ?: localize(@"pack.invalid", nil)]];
+        return;
+    }
+    NSArray *names = [archive listFilenames:&error];
+    BOOL curse = [names containsObject:@"manifest.json"];
+    BOOL modrinth = [names containsObject:@"modrinth.index.json"];
+    if (curse == modrinth || [names indexesOfObjectsPassingTest:^BOOL(NSString *name, NSUInteger i, BOOL *stop) {
+        return [name isEqual:@"manifest.json"] || [name isEqual:@"modrinth.index.json"];
+    }].count != 1) {
+        [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
+        [self finishDownloadWithErrorString:localize(@"pack.invalid", nil)];
+        return;
+    }
+    if (curse) {
+        [[CurseForgeAPI new] downloader:self submitDownloadTasksFromPackage:packagePath toPath:nil];
         return;
     }
     NSData *indexData = [archive extractDataFromFile:@"modrinth.index.json" error:&error];
     id index = indexData ? [NSJSONSerialization JSONObjectWithData:indexData options:kNilOptions error:&error] : nil;
     if (![index isKindOfClass:NSDictionary.class] || ![index[@"name"] isKindOfClass:NSString.class]) {
+        [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
         [self finishDownloadWithErrorString:localize(@"content.modpack.error_not_mrpack", nil)];
         return;
     }

@@ -361,29 +361,34 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         return;
     }
 
+    if (object != self.task.progress || self.task.progress.cancelled) return;
     // Calculate download speed and ETA
     static CGFloat lastMsTime;
     static NSUInteger lastSecTime, lastCompletedUnitCount;
     NSProgress *progress = self.task.textProgress;
     struct timeval tv;
     gettimeofday(&tv, NULL); 
-    NSInteger completedUnitCount = self.task.progress.totalUnitCount * self.task.progress.fractionCompleted;
+    NSInteger completedUnitCount = self.task.canCancelPack ? self.task.progress.completedUnitCount :
+        self.task.progress.totalUnitCount * self.task.progress.fractionCompleted;
     progress.completedUnitCount = completedUnitCount;
     if (lastSecTime < tv.tv_sec) {
         CGFloat currentTime = tv.tv_sec + tv.tv_usec / 1000000.0;
-        NSInteger throughput = (completedUnitCount - lastCompletedUnitCount) / (currentTime - lastMsTime);
+        NSInteger throughput = completedUnitCount > lastCompletedUnitCount ? (completedUnitCount - lastCompletedUnitCount) / (currentTime - lastMsTime) : 0;
         progress.throughput = @(throughput);
-        progress.estimatedTimeRemaining = @((progress.totalUnitCount - completedUnitCount) / throughput);
+        progress.estimatedTimeRemaining = throughput > 0 ? @((progress.totalUnitCount - completedUnitCount) / throughput) : nil;
         lastCompletedUnitCount = completedUnitCount;
         lastSecTime = tv.tv_sec;
         lastMsTime = currentTime;
     }
 
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (object != self.task.progress || self.task.progress.cancelled) return;
         self.progressText.text = progress.localizedAdditionalDescription;
 
-        if (!progress.finished) return;
+        if (!progress.finished || !self.task.progress.finished) return;
+        [self.task.progress removeObserver:self forKeyPath:@"fractionCompleted" context:ProgressObserverContext];
         [self.progressVC dismissModalViewControllerAnimated:NO];
+        self.progressVC = nil;
 
         self.progressViewMain.observedProgress = nil;
         if (self.task.metadata) {
@@ -404,30 +409,32 @@ static void *ProgressObserverContext = &ProgressObserverContext;
     if (!fromFile && ![notification.name isEqualToString:@"InstallModpack"]) {
         return;
     }
+    if (self.task) return;
     [self setInteractionEnabled:NO forDownloading:YES];
-    self.task = [MinecraftResourceDownloadTask new];
-    NSDictionary *userInfo = notification.userInfo;
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        __weak LauncherNavigationController *weakSelf = self;
-        self.task.handleError = ^{
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [weakSelf setInteractionEnabled:YES forDownloading:YES];
-                weakSelf.task = nil;
-                weakSelf.progressVC = nil;
-            });
-        };
-        if (fromFile) {
-            [self.task installModpackFromFile:userInfo[@"path"]];
-        } else {
-            [self.task downloadModpackFromAPI:notification.object detail:userInfo[@"detail"] atIndex:[userInfo[@"index"] unsignedLongValue]];
-        }
+    MinecraftResourceDownloadTask *task = [MinecraftResourceDownloadTask new];
+    self.task = task;
+    task.packPresenter = self;
+    [task prepareForDownload];
+    __weak LauncherNavigationController *weakSelf = self;
+    __weak MinecraftResourceDownloadTask *weakTask = task;
+    task.handleError = ^{
         dispatch_async(dispatch_get_main_queue(), ^{
-            self.progressViewMain.observedProgress = self.task.progress;
-            [self.task.progress addObserver:self
-                forKeyPath:@"fractionCompleted"
-                options:NSKeyValueObservingOptionInitial
-                context:ProgressObserverContext];
+            LauncherNavigationController *owner = weakSelf;
+            if (!owner.task || owner.task != weakTask) return;
+            [owner.task.progress removeObserver:owner forKeyPath:@"fractionCompleted" context:ProgressObserverContext];
+            owner.progressViewMain.observedProgress = nil;
+            [owner.progressVC dismissViewControllerAnimated:NO completion:nil];
+            owner.progressVC = nil;
+            owner.task = nil;
+            [owner setInteractionEnabled:YES forDownloading:YES];
         });
+    };
+    self.progressViewMain.observedProgress = task.progress;
+    [task.progress addObserver:self forKeyPath:@"fractionCompleted" options:NSKeyValueObservingOptionInitial context:ProgressObserverContext];
+    NSDictionary *userInfo = notification.userInfo;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        if (fromFile) [task installModpackFromFile:userInfo[@"path"]];
+        else [task downloadModpackFromAPI:notification.object detail:userInfo[@"detail"] atIndex:[userInfo[@"index"] unsignedIntegerValue]];
     });
 }
 
