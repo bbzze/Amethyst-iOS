@@ -402,7 +402,8 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         }
         self.task = nil;
         [self setInteractionEnabled:YES forDownloading:YES];
-        if (report.length) {
+        if (report.length) NSLog(@"[CurseForge] Showing the skipped files report");
+        if (report.length) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             UIAlertController *alert = [UIAlertController alertControllerWithTitle:localize(@"pack.skipped.title", nil)
                 message:report preferredStyle:UIAlertControllerStyleAlert];
             [alert addAction:[UIAlertAction actionWithTitle:localize(@"Copy", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -413,7 +414,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
             while (presenter.presentedViewController && !presenter.presentedViewController.isBeingDismissed)
                 presenter = presenter.presentedViewController;
             [presenter presentViewController:alert animated:YES completion:nil];
-        }
+        });
     });
 }
 

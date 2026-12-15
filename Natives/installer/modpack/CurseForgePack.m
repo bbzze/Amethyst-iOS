@@ -66,7 +66,6 @@ static BOOL VersionToken(NSString *s) {
     pack.skipped = [NSMutableArray array];
     pack.task = task;
     pack.root = [@(getenv("GAME_DIR")) stringByResolvingSymlinksInPath];
-    pack.stage = [pack.root stringByAppendingPathComponent:[@".install-" stringByAppendingString:NSUUID.UUID.UUIDString]];
     pack.session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
     dispatch_sync(dispatch_get_main_queue(), ^{
         task.canCancelPack = YES;
@@ -74,13 +73,13 @@ static BOOL VersionToken(NSString *s) {
         task.textProgress.totalUnitCount = task.progress.totalUnitCount;
     });
     NSError *error;
-    BOOL created = [fm createDirectoryAtPath:pack.stage withIntermediateDirectories:NO attributes:nil error:&error];
-    BOOL ok = created && (!url || [pack fetch:url to:path hash:hash size:size item:nil]) && [pack unpack:path];
+    BOOL ok = (!url || [pack fetch:url to:path hash:hash size:size item:nil]) && [pack unpack:path];
     [pack.session invalidateAndCancel];
-    if (created && !ok) [fm removeItemAtPath:pack.stage error:nil];
+    if (!ok) [pack discardIfEmpty];
     [fm removeItemAtPath:path error:nil]; // Files picker supplied a private copy.
     if (pack.loaderTemp) [fm removeItemAtPath:pack.loaderTemp error:nil];
     dispatch_async(dispatch_get_main_queue(), ^{
+        NSLog(@"[CurseForge] Finishing import, success: %d", ok);
         task.canCancelPack = NO;
         if (ok) {
             if (pack.skipped.count) {
@@ -98,6 +97,62 @@ static BOOL VersionToken(NSString *s) {
 - (BOOL)fail:(NSString *)message {
     self.failure = message;
     return NO;
+}
+
+// The pack is installed straight into its final folder. A visible marker file (install-in-progress.txt) with the pack identity keeps an
+// interrupted install resumable, and it is removed once the profile is saved.
+- (BOOL)prepareFolder:(NSString *)name identity:(NSString *)identity {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *base = [self.root stringByAppendingPathComponent:@"custom_gamedir"];
+    NSError *error;
+    if (![fm createDirectoryAtPath:base withIntermediateDirectories:YES attributes:nil error:&error] ||
+        ![base.stringByResolvingSymlinksInPath isEqual:base])
+        return [self fail:error.localizedDescription ?: localize(@"pack.invalid", nil)];
+
+    NSMutableString *safe = [NSMutableString string];
+    for (NSUInteger i = 0; i < name.length && safe.length < 60; i++) {
+        unichar c = [name characterAtIndex:i];
+        BOOL plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.';
+        [safe appendString:plain ? [NSString stringWithCharacters:&c length:1] : @"_"];
+    }
+    while ([safe hasPrefix:@"."]) [safe deleteCharactersInRange:NSMakeRange(0, 1)];
+    if (!safe.length) [safe setString:@"modpack"];
+
+    for (NSUInteger n = 1; n < 1000; n++) {
+        NSString *folder = n == 1 ? safe : [NSString stringWithFormat:@"%@-%lu", safe, (unsigned long)n];
+        NSString *path = [base stringByAppendingPathComponent:folder];
+        NSString *marker = [path stringByAppendingPathComponent:@"install-in-progress.txt"];
+        NSString *hiddenMarker = [path stringByAppendingPathComponent:@".pack-install"];
+        BOOL isDirectory = NO;
+        if (![fm fileExistsAtPath:path isDirectory:&isDirectory]) {
+            if (![fm createDirectoryAtPath:path withIntermediateDirectories:NO attributes:nil error:&error] ||
+                ![identity writeToFile:marker atomically:YES encoding:NSUTF8StringEncoding error:&error])
+                return [self fail:error.localizedDescription ?: localize(@"pack.invalid", nil)];
+            self.stage = path;
+            return YES;
+        }
+        NSString *existing = nil;
+        if (isDirectory) {
+            existing = [NSString stringWithContentsOfFile:marker encoding:NSUTF8StringEncoding error:nil] ?:
+                [NSString stringWithContentsOfFile:hiddenMarker encoding:NSUTF8StringEncoding error:nil];
+        }
+        if ([existing isEqual:identity]) {
+            NSLog(@"[CurseForge] Resuming an interrupted install in %@", folder);
+            // Earlier builds used a hidden marker that the Files app can't show
+            [identity writeToFile:marker atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            [fm removeItemAtPath:hiddenMarker error:nil];
+            self.stage = path;
+            return YES;
+        }
+    }
+    return [self fail:localize(@"pack.invalid", nil)];
+}
+
+// Keep whatever was downloaded so a retry can continue, only remove a folder with nothing in it
+- (void)discardIfEmpty {
+    if (!self.stage) return;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    if ([fm contentsOfDirectoryAtPath:self.stage error:nil].count <= 1) [fm removeItemAtPath:self.stage error:nil];
 }
 
 // Only the background worker waits. UIKit and URL session callbacks remain free to run.
@@ -136,6 +191,14 @@ static BOOL VersionToken(NSString *s) {
     NSError *error;
     if (![fm createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:&error])
         return [self fail:error.localizedDescription];
+    if ([fm fileExistsAtPath:path]) {
+        // Left over from an interrupted install, keep it when it is intact
+        if (hash && [[ModrinthModInstallation sha1ForFile:path error:nil] isEqual:hash.lowercaseString]) {
+            self.task.progress.completedUnitCount += MAX(size, 1);
+            return !self.task.progress.cancelled;
+        }
+        [fm removeItemAtPath:path error:nil];
+    }
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block NSError *networkError;
     __block BOOL saved = NO;
@@ -383,7 +446,12 @@ static BOOL VersionToken(NSString *s) {
     NSString *name = [StringValue(manifest[@"name"]) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     NSString *folder = StringValue(manifest[@"overrides"] ?: @"overrides");
     if (!name.length || !SafeRelative(folder) || ![self resolveLoader:manifest[@"minecraft"]]) return NO;
-    if (![self installFiles:manifest[@"files"]] || ![self extract:zip entries:entries folder:folder]) return NO;
+    NSString *identity = [NSString stringWithFormat:@"%@\n%@\n%@", name, StringValue(manifest[@"version"]), self.loaderID];
+    if (![self prepareFolder:name identity:identity]) return NO;
+    if (![self installFiles:manifest[@"files"]]) return NO;
+    NSLog(@"[CurseForge] Content downloaded");
+    if (![self extract:zip entries:entries folder:folder]) return NO;
+    NSLog(@"[CurseForge] Overrides extracted");
     NSString *loaderPath = [NSString stringWithFormat:@"%@/versions/%@/%@.json", self.root, self.loaderID, self.loaderID];
     if (self.loaderURL) {
         NSString *source = loaderPath;
@@ -413,16 +481,15 @@ static BOOL VersionToken(NSString *s) {
             ![base.stringByResolvingSymlinksInPath isEqual:base]) { self.failure = failure.localizedDescription; return; }
         NSString *title = name;
         for (NSUInteger n = 2; self.profiles.profiles[title]; n++) title = [NSString stringWithFormat:@"%@ (%lu)", name, (unsigned long)n];
-        NSString *relative = [@"./custom_gamedir/" stringByAppendingString:NSUUID.UUID.UUIDString];
-        NSString *destination = [self.root stringByAppendingPathComponent:relative];
-        if (![fm moveItemAtPath:self.stage toPath:destination error:&failure]) { self.failure = failure.localizedDescription; return; }
+        NSString *relative = [@"./custom_gamedir/" stringByAppendingString:self.stage.lastPathComponent];
+        NSString *destination = self.stage;
+        NSLog(@"[CurseForge] Saving profile");
         BOOL addedLoader = NO;
         if (self.loaderTemp) {
             NSString *dir = loaderPath.stringByDeletingLastPathComponent;
             addedLoader = [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:&failure] &&
                 [dir.stringByResolvingSymlinksInPath isEqual:dir] && [fm moveItemAtPath:self.loaderTemp toPath:loaderPath error:&failure];
             if (!addedLoader) {
-                [fm removeItemAtPath:destination error:nil];
                 self.failure = failure.localizedDescription;
                 return;
             }
@@ -435,10 +502,12 @@ static BOOL VersionToken(NSString *s) {
         failure = saveJSONToFile(updated, self.profiles.profilePath);
         if (failure) {
             if (addedLoader) [fm removeItemAtPath:loaderPath error:nil];
-            [fm removeItemAtPath:destination error:nil];
             self.failure = failure.localizedDescription;
             return;
         }
+        [fm removeItemAtPath:[destination stringByAppendingPathComponent:@"install-in-progress.txt"] error:nil];
+        [fm removeItemAtPath:[destination stringByAppendingPathComponent:@".pack-install"] error:nil];
+        NSLog(@"[CurseForge] Profile saved");
         self.profiles.profileDict = updated;
         [NSNotificationCenter.defaultCenter postNotificationName:PLProfilesDidChangeNotification object:self.profiles];
         saved = YES;
