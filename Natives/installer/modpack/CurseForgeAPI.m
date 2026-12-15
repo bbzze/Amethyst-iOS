@@ -30,7 +30,9 @@ static NSNumber *CFLoader(NSDictionary *filters) {
     return status == errSecSuccess ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"" : @"";
 }
 + (BOOL)setAPIKey:(NSString *)key error:(NSError **)error {
-    key = [key stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    // Keys are plain ASCII, drop anything else a copy and paste can bring along
+    NSCharacterSet *printableASCII = [NSCharacterSet characterSetWithRange:NSMakeRange(0x21, 0x5E)];
+    key = [[key componentsSeparatedByCharactersInSet:printableASCII.invertedSet] componentsJoinedByString:@""];
     NSDictionary *query = self.keyQuery;
     OSStatus status;
     if (!key.length) {

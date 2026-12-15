@@ -63,6 +63,15 @@
         self.lastHTTPStatus = response.statusCode;
         self.lastError = error;
         if ([self.baseURL hasPrefix:@"https://api.curseforge.com/"]) {
+            NSData *body = error.userInfo[AFNetworkingOperationFailingURLResponseDataErrorKey];
+            NSString *bodyText = body ? [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding] : nil;
+            NSString *sentKey = self.requestHeaders[@"x-api-key"] ?: @"";
+            NSInteger oddCharacters = 0;
+            for (NSUInteger i = 0; i < sentKey.length; i++) {
+                unichar c = [sentKey characterAtIndex:i];
+                if (c < 0x21 || c > 0x7E) oddCharacters++;
+            }
+            NSLog(@"[CurseForge] %@ failed with HTTP %ld, key length %lu, odd characters %ld, response: %@", endpoint, (long)response.statusCode, (unsigned long)sentKey.length, (long)oddCharacters, [bodyText substringToIndex:MIN(bodyText.length, 300)] ?: @"(none)");
             NSString *key = @{@401:@"pack.key", @403:@"pack.key", @429:@"pack.rate"}[@(response.statusCode)];
             if (key) self.lastError = [NSError errorWithDomain:@"CurseForge" code:response.statusCode
                 userInfo:@{NSLocalizedDescriptionKey:localize(key, nil)}];
