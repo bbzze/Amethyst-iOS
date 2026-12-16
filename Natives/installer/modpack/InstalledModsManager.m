@@ -120,6 +120,15 @@ static void IMApplyStatus(NSMutableDictionary *row, NSDictionary *status) {
         }
         if (api.lastError) for (NSMutableDictionary *entry in entries) if (!entry[@"version"]) entry[@"lookupError"] = api.lastError.localizedDescription;
     }
+    if (identify) {
+        NSMutableArray *missingProjects = [NSMutableArray new];
+        for (NSDictionary *entry in entries) {
+            NSString *project = IMString(entry[@"version"][@"project_id"]);
+            if (project.length && ![entry[@"provider"] isEqual:@"curseforge"] && !projects[IMID(entry[@"provider"], project)] && ![missingProjects containsObject:project]) [missingProjects addObject:project];
+        }
+        // One request for all of them, the single lookups below are then answered from the cache
+        if (missingProjects.count) [[ModrinthAPI new] projectsForIDs:missingProjects];
+    }
     for (NSMutableDictionary *entry in entries) {
         NSDictionary *version = entry[@"version"];
         NSString *project = IMString(version[@"project_id"]), *provider = entry[@"provider"];
@@ -153,12 +162,36 @@ static void IMApplyStatus(NSMutableDictionary *row, NSDictionary *status) {
     // The servers are asked about several projects at the same time, one request per project and one
     // for every file that still lacks its version details. Waiting on them one by one is what was slow.
     NSMutableArray *lookups = [NSMutableArray new]; NSMutableSet *queued = [NSMutableSet new]; NSMutableDictionary *details = [NSMutableDictionary new];
+
+    // Modrinth can answer for every installed file in one request. A project it can't answer for (no
+    // matching version, an unusable file, a failed request) still goes through the per project lookup.
+    NSMutableDictionary *bulkStatus = [NSMutableDictionary new];
+    NSMutableArray *hashes = [NSMutableArray new], *detailIDs = [NSMutableArray new];
+    for (NSDictionary *entry in entries) {
+        if ([entry[@"provider"] isEqual:@"curseforge"] || !IMString(entry[@"version"][@"project_id"]).length) continue;
+        if (IMString(entry[@"sha1"]).length) [hashes addObject:entry[@"sha1"]];
+        if (!entry[@"version"][@"dependencies"] && IMString(entry[@"version"][@"id"]).length) [detailIDs addObject:entry[@"version"][@"id"]];
+    }
+    NSDictionary *latestByHash = hashes.count ? [[ModrinthAPI new] latestVersionsForFileHashes:hashes filters:filters] : nil;
+    for (NSDictionary *entry in latestByHash ? entries : @[]) {
+        NSString *project = IMString(entry[@"version"][@"project_id"]), *provider = entry[@"provider"];
+        NSDictionary *latest = latestByHash[IMString(entry[@"sha1"])];
+        if (!project.length || [provider isEqual:@"curseforge"] || !latest) continue;
+        NSString *key = IMID(provider, project);
+        if (bulkStatus[key] || ![IMString(latest[@"project_id"]) isEqual:project] || [latest[@"downloadUnavailable"] boolValue] || ![ModrinthModInstallation jarFileForVersion:latest]) continue;
+        bulkStatus[key] = @{@"latest": latest, @"error": @"", @"checked": @YES};
+    }
+    if (detailIDs.count) [[ModrinthAPI new] versionsForIDs:detailIDs];
+
     for (NSUInteger index = 0; index < entries.count; index++) {
         NSDictionary *entry = entries[index];
         NSString *project = IMString(entry[@"version"][@"project_id"]), *provider = entry[@"provider"];
         if (!project.length) continue;
         NSString *key = IMID(provider, project);
-        if (![queued containsObject:key]) {
+        if (![queued containsObject:key] && bulkStatus[key]) {
+            [queued addObject:key];
+            catalog[key] = bulkStatus[key];
+        } else if (![queued containsObject:key]) {
             [queued addObject:key];
             [lookups addObject:^{
                 ModpackAPI *api = IMAPI(provider);
@@ -253,6 +286,12 @@ static void IMApplyStatus(NSMutableDictionary *row, NSDictionary *status) {
         return project.length ? nameFor(provider, project) : file.length ? file : IMString(dep[@"version_id"]);
     };
     ModManagerLog(@"Planning changes for %lu installed file(s), %lu requested change(s)", (unsigned long)entries.count, (unsigned long)requested.count);
+    // Version details that are missing are fetched in one request, the lookups below then come from the cache
+    NSMutableArray *detailIDs = [NSMutableArray new];
+    for (NSDictionary *entry in entries) {
+        if (![entry[@"provider"] isEqual:@"curseforge"] && [entry[@"enabled"] boolValue] && IMString(entry[@"version"][@"project_id"]).length && !entry[@"version"][@"dependencies"] && IMString(entry[@"version"][@"id"]).length) [detailIDs addObject:entry[@"version"][@"id"]];
+    }
+    if (detailIDs.count) [[ModrinthAPI new] versionsForIDs:detailIDs];
     NSMutableDictionary *selected = [NSMutableDictionary new], *providers = [NSMutableDictionary new], *explicit = [NSMutableDictionary new], *pins = [NSMutableDictionary new], *disabled = [NSMutableDictionary new];
     for (NSDictionary *entry in entries) {
         NSString *project = IMString(entry[@"version"][@"project_id"]), *provider = entry[@"provider"];
@@ -270,6 +309,15 @@ static void IMApplyStatus(NSMutableDictionary *row, NSDictionary *status) {
         NSString *key = IMID(provider, project); selected[key] = version; explicit[key] = version[@"id"]; providers[key] = provider; disabled[key] = request[@"disabled"] ?: @NO;
         ModManagerLog(@"Requested: %@ %@ (%@)", nameFor(provider, project), IMVersionLabel(version), provider);
     }
+    // Versions that dependencies pin are fetched together as well
+    NSMutableArray *pinnedIDs = [NSMutableArray new];
+    for (NSString *key in selected) {
+        if ([providers[key] isEqual:@"curseforge"]) continue;
+        for (id dep in [selected[key][@"dependencies"] isKindOfClass:NSArray.class] ? selected[key][@"dependencies"] : @[]) {
+            if ([dep isKindOfClass:NSDictionary.class] && [dep[@"dependency_type"] isEqual:@"required"] && IMString(dep[@"version_id"]).length) [pinnedIDs addObject:dep[@"version_id"]];
+        }
+    }
+    if (pinnedIDs.count) [[ModrinthAPI new] versionsForIDs:pinnedIDs];
     // Revisit dependencies after pinned versions replace a candidate. Detect cycles by version ID.
     NSMutableSet *visited = [NSMutableSet new]; NSMutableArray *queue = selected.allKeys.mutableCopy;
     NSUInteger steps = 0;
