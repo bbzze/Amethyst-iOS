@@ -3,6 +3,7 @@
 #import "ModrinthAPI.h"
 #import "CurseForgeAPI.h"
 #import "ModrinthSearchFilters.h"
+#import "LauncherPreferences.h"
 #import <CommonCrypto/CommonDigest.h>
 
 static NSString *IMString(id value) { return [value isKindOfClass:NSString.class] ? value : @""; }
@@ -22,6 +23,11 @@ static NSError *IMError(NSString *key, NSString *detail) {
     return [NSError errorWithDomain:@"InstalledMods" code:1 userInfo:@{NSLocalizedDescriptionKey:message}];
 }
 static ModpackAPI *IMAPI(NSString *provider) { return [provider isEqual:@"curseforge"] ? [CurseForgeAPI new] : [ModrinthAPI new]; }
+// How many lookups run at the same time, from the settings (1 to 10, 6 when it was never set)
+static int IMParallelLookups(void) {
+    NSInteger value = getPrefInt(@"general.parallel_downloads");
+    return value <= 0 ? 6 : (int)MIN(value, 10);
+}
 static NSString *IMID(NSString *provider, NSString *project) { return [NSString stringWithFormat:@"%@:%@", provider, project]; }
 static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **error) {
     NSString *name = entry[@"filename"];
@@ -173,7 +179,7 @@ static void IMApplyStatus(NSMutableDictionary *row, NSDictionary *status) {
             }];
         }
     }
-    dispatch_semaphore_t slots = dispatch_semaphore_create(6);
+    dispatch_semaphore_t slots = dispatch_semaphore_create(IMParallelLookups());
     dispatch_group_t group = dispatch_group_create();
     for (id item in lookups) {
         void (^lookup)(void) = item;

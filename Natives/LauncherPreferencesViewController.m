@@ -65,6 +65,13 @@
               @"type": self.typeSwitch,
               @"enableCondition": whenNotInGame
             },
+            @{@"key": @"parallel_downloads",
+              @"hasDetail": @YES,
+              @"icon": @"arrow.down.circle",
+              @"type": self.typeSlider,
+              @"min": @(1),
+              @"max": @(10)
+            },
             @{@"key": @"cosmetica",
               @"hasDetail": @YES,
               @"icon": @"eyeglasses",

@@ -1,5 +1,6 @@
 #import "CurseForgePack.h"
 #import "CurseForgeAPI.h"
+#import "LauncherPreferences.h"
 #import "MinecraftResourceDownloadTask.h"
 #import "ModrinthModInstallation.h"
 #import "PLProfiles.h"
@@ -42,8 +43,11 @@ static BOOL VersionToken(NSString *s) {
 @property BOOL aborted;
 @end
 
-// How many mods download at the same time
-static const int ParallelDownloads = 6;
+// How many mods download at the same time, from the settings (1 to 10, 6 when it was never set)
+static int ParallelDownloads(void) {
+    NSInteger value = getPrefInt(@"general.parallel_downloads");
+    return value <= 0 ? 6 : (int)MIN(value, 10);
+}
 
 @implementation CurseForgePack
 
@@ -71,7 +75,7 @@ static const int ParallelDownloads = 6;
     pack.task = task;
     pack.root = [@(getenv("GAME_DIR")) stringByResolvingSymlinksInPath];
     NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
-    configuration.HTTPMaximumConnectionsPerHost = ParallelDownloads + 2;
+    configuration.HTTPMaximumConnectionsPerHost = ParallelDownloads() + 2;
     pack.session = [NSURLSession sessionWithConfiguration:configuration];
     dispatch_sync(dispatch_get_main_queue(), ^{
         task.canCancelPack = YES;
@@ -414,7 +418,7 @@ static const int ParallelDownloads = 6;
         int64_t first = [a[@"file"][@"size"] longLongValue], second = [b[@"file"][@"size"] longLongValue];
         return first < second ? NSOrderedDescending : first > second ? NSOrderedAscending : NSOrderedSame;
     }];
-    dispatch_semaphore_t slots = dispatch_semaphore_create(ParallelDownloads);
+    dispatch_semaphore_t slots = dispatch_semaphore_create(ParallelDownloads());
     dispatch_group_t group = dispatch_group_create();
     dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
     for (NSDictionary *job in ordered) {

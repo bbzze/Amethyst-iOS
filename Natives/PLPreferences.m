@@ -14,6 +14,7 @@
     NSMutableDictionary<NSString *, NSMutableDictionary *> *defaults = @{
         @"general": @{
             @"check_sha": @YES,
+            @"parallel_downloads": @(6),
             @"cosmetica": @YES,
             @"debug_logging": @(!CONFIG_RELEASE),
         }.mutableCopy,

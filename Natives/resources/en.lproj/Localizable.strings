@@ -150,6 +150,8 @@
 
 "preference.title.check_sha" = "Check files after downloading";
 "preference.detail.check_sha" = "This option forces launcher to check the file hash if it's available. Prevents broken downloads.";
+"preference.title.parallel_downloads" = "Parallel downloads";
+"preference.detail.parallel_downloads" = "How many mods download at the same time when importing mods/modpacks and checking for updates. Higher is faster, but too high can get you rate limited. Maximum is 10.";
 "preference.title.cosmetica" = "Cosmetica Capes";
 "preference.detail.cosmetica" = "Enable capes from Cosmetica (previously Arc). For more information please visit https://cosmetica.cc. Requires OptiFine";
 "preference.title.debug_logging" = "Debug logging";
