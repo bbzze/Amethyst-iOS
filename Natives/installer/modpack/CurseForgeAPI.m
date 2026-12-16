@@ -16,6 +16,47 @@ static NSNumber *CFLoader(NSDictionary *filters) {
     return @{@"forge": @1, @"liteloader": @3, @"fabric": @4, @"quilt": @5, @"neoforge": @6}[filters[@"loader"] ?: @""];
 }
 
+// Version and project details are kept for a few minutes, so a bulk lookup also answers the single lookups after it
+static NSMutableDictionary *CFCache(NSString *name) {
+    static NSMutableDictionary *caches;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ caches = [NSMutableDictionary new]; });
+    @synchronized (caches) {
+        NSMutableDictionary *cache = caches[name];
+        if (!cache) caches[name] = cache = [NSMutableDictionary new];
+        return cache;
+    }
+}
+static NSDictionary *CFCached(NSString *name, NSString *key) {
+    NSMutableDictionary *cache = CFCache(name);
+    @synchronized (cache) {
+        NSDictionary *hit = cache[key];
+        if (!hit) return nil;
+        if (-[hit[@"time"] timeIntervalSinceNow] > 600) {
+            [cache removeObjectForKey:key];
+            return nil;
+        }
+        return hit[@"value"];
+    }
+}
+static void CFStore(NSString *name, NSString *key, NSDictionary *value) {
+    NSMutableDictionary *cache = CFCache(name);
+    @synchronized (cache) {
+        cache[key] = @{@"value": value, @"time": NSDate.date};
+    }
+}
+static NSDictionary *CFProject(NSDictionary *item) {
+    NSDictionary *logo = [item[@"logo"] isKindOfClass:NSDictionary.class] ? item[@"logo"] : @{};
+    NSDictionary *links = [item[@"links"] isKindOfClass:NSDictionary.class] ? item[@"links"] : @{};
+    return @{@"id": CFIdentifier(item[@"id"]), @"provider": @"curseforge", @"contentType": @"mod", @"title": CFString(item[@"name"]), @"description": CFString(item[@"summary"]), @"imageUrl": CFString(logo[@"thumbnailUrl"]), @"author": @"", @"websiteUrl": CFString(links[@"websiteUrl"])};
+}
+// The API wants numbers, not strings, in its ID lists
+static NSArray *CFNumbers(NSArray<NSString *> *ids) {
+    NSMutableArray *numbers = [NSMutableArray new];
+    for (NSString *item in ids) [numbers addObject:@(item.longLongValue)];
+    return numbers;
+}
+
 @implementation CurseForgeAPI
 + (NSDictionary *)keyQuery {
     return @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
@@ -177,16 +218,119 @@ static NSNumber *CFLoader(NSDictionary *filters) {
     return [[ModrinthSearchFilters versions:versions matchingFilters:filters] sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"date_published" ascending:NO]]];
 }
 - (NSDictionary *)projectForID:(NSString *)projectID {
+    NSDictionary *cached = CFCached(@"project", projectID);
+    if (cached) return cached;
     id response = [self getEndpoint:[@"mods/" stringByAppendingString:projectID] params:nil];
     id item = [response isKindOfClass:NSDictionary.class] ? response[@"data"] : nil;
     if (![item isKindOfClass:NSDictionary.class] || ![item[@"id"] isKindOfClass:NSNumber.class]) return nil;
-    NSDictionary *logo = [item[@"logo"] isKindOfClass:NSDictionary.class] ? item[@"logo"] : @{};
-    NSDictionary *links = [item[@"links"] isKindOfClass:NSDictionary.class] ? item[@"links"] : @{};
-    return @{@"id": CFIdentifier(item[@"id"]), @"provider": @"curseforge", @"contentType": @"mod", @"title": CFString(item[@"name"]), @"description": CFString(item[@"summary"]), @"imageUrl": CFString(logo[@"thumbnailUrl"]), @"author": @"", @"websiteUrl": CFString(links[@"websiteUrl"])};
+    NSDictionary *project = CFProject(item);
+    CFStore(@"project", projectID, project);
+    return project;
 }
 - (NSDictionary *)versionForID:(NSString *)versionID projectID:(NSString *)projectID {
+    NSDictionary *cached = CFCached(@"version", versionID);
+    if (cached) return cached;
     id response = [self getEndpoint:[NSString stringWithFormat:@"mods/%@/files/%@", projectID, versionID] params:nil];
-    return [response isKindOfClass:NSDictionary.class] ? [self.class versionFromFile:response[@"data"]] : nil;
+    NSDictionary *version = [response isKindOfClass:NSDictionary.class] ? [self.class versionFromFile:response[@"data"]] : nil;
+    if (version) CFStore(@"version", versionID, version);
+    return version;
+}
+
+- (NSDictionary<NSString *, NSDictionary *> *)projectsForIDs:(NSArray<NSString *> *)ids {
+    NSMutableDictionary *result = [NSMutableDictionary new];
+    NSMutableArray *missing = [NSMutableArray new];
+    for (NSString *projectID in ids) {
+        if (!CFString(projectID).length || result[projectID] || [missing containsObject:projectID]) continue;
+        NSDictionary *cached = CFCached(@"project", projectID);
+        if (cached) result[projectID] = cached; else [missing addObject:projectID];
+    }
+    for (NSUInteger start = 0; start < missing.count; start += 50) {
+        NSArray *chunk = [missing subarrayWithRange:NSMakeRange(start, MIN(50, missing.count - start))];
+        // On a failure the single lookups still work, so hand back what was found
+        NSArray *mods = [self listFromResponse:[self postEndpoint:@"mods" params:@{@"modIds": CFNumbers(chunk)}]];
+        if (!mods) break;
+        for (id item in mods) {
+            if (![item isKindOfClass:NSDictionary.class] || ![item[@"id"] isKindOfClass:NSNumber.class]) continue;
+            NSDictionary *project = CFProject(item);
+            CFStore(@"project", project[@"id"], project);
+            result[project[@"id"]] = project;
+        }
+    }
+    return result;
+}
+
+- (NSDictionary<NSString *, NSDictionary *> *)versionsForFileIDs:(NSArray<NSString *> *)ids {
+    NSMutableDictionary *result = [NSMutableDictionary new];
+    NSMutableArray *missing = [NSMutableArray new];
+    for (NSString *fileID in ids) {
+        if (!CFString(fileID).length || result[fileID] || [missing containsObject:fileID]) continue;
+        NSDictionary *cached = CFCached(@"version", fileID);
+        if (cached) result[fileID] = cached; else [missing addObject:fileID];
+    }
+    for (NSUInteger start = 0; start < missing.count; start += 50) {
+        NSArray *chunk = [missing subarrayWithRange:NSMakeRange(start, MIN(50, missing.count - start))];
+        NSArray *files = [self listFromResponse:[self postEndpoint:@"mods/files" params:@{@"fileIds": CFNumbers(chunk)}]];
+        if (!files) break;
+        for (id file in files) {
+            NSDictionary *version = [self.class versionFromFile:file];
+            if (!version) continue;
+            CFStore(@"version", version[@"id"], version);
+            result[version[@"id"]] = version;
+        }
+    }
+    return result;
+}
+
+- (NSDictionary<NSString *, NSDictionary *> *)latestVersionsForProjects:(NSArray<NSString *> *)ids filters:(NSDictionary *)filters {
+    NSString *game = CFString(filters[@"mcVersion"]);
+    NSNumber *loader = CFLoader(filters);
+    // The file indexes are listed per Minecraft version, so without one the per project lookup has to answer
+    if (!game.length) return nil;
+    NSMutableArray *unique = [NSMutableArray new];
+    for (NSString *item in ids) if (CFString(item).length && ![unique containsObject:item]) [unique addObject:item];
+
+    // The newest files of every project come back in one request, with an index of the latest file per Minecraft version and loader
+    NSMutableDictionary *candidates = [NSMutableDictionary new], *known = [NSMutableDictionary new];
+    NSMutableArray *wanted = [NSMutableArray new];
+    for (NSUInteger start = 0; start < unique.count; start += 50) {
+        NSArray *chunk = [unique subarrayWithRange:NSMakeRange(start, MIN(50, unique.count - start))];
+        NSArray *mods = [self listFromResponse:[self postEndpoint:@"mods" params:@{@"modIds": CFNumbers(chunk)}]];
+        if (!mods) return nil;
+        for (id mod in mods) {
+            if (![mod isKindOfClass:NSDictionary.class] || ![mod[@"id"] isKindOfClass:NSNumber.class]) continue;
+            for (id file in [mod[@"latestFiles"] isKindOfClass:NSArray.class] ? mod[@"latestFiles"] : @[]) {
+                NSDictionary *version = [self.class versionFromFile:file];
+                if (version) known[version[@"id"]] = version;
+            }
+            NSMutableArray *fileIDs = [NSMutableArray new];
+            for (id index in [mod[@"latestFilesIndexes"] isKindOfClass:NSArray.class] ? mod[@"latestFilesIndexes"] : @[]) {
+                if (![index isKindOfClass:NSDictionary.class] || ![CFString(index[@"gameVersion"]) isEqual:game]) continue;
+                if (loader && ![index[@"modLoader"] isEqual:loader]) continue;
+                NSString *fileID = CFIdentifier(index[@"fileId"]);
+                if (!fileID.length) continue;
+                [fileIDs addObject:fileID];
+                if (!known[fileID] && ![wanted containsObject:fileID]) [wanted addObject:fileID];
+            }
+            candidates[CFIdentifier(mod[@"id"])] = fileIDs;
+        }
+    }
+    // Files that are not among the latest ones are fetched together as well
+    NSDictionary *fetched = wanted.count ? [self versionsForFileIDs:wanted] : @{};
+    NSMutableDictionary *result = [NSMutableDictionary new];
+    for (NSString *projectID in candidates) {
+        NSMutableArray *versions = [NSMutableArray new];
+        for (NSString *fileID in candidates[projectID]) {
+            NSDictionary *version = known[fileID] ?: fetched[fileID];
+            if (version) [versions addObject:version];
+        }
+        versions = [[ModrinthSearchFilters versions:versions matchingFilters:filters] mutableCopy];
+        NSDictionary *latest = [[versions sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"date_published" ascending:NO]]] firstObject];
+        if (latest) {
+            CFStore(@"version", latest[@"id"], latest);
+            result[projectID] = latest;
+        }
+    }
+    return result;
 }
 
 + (void)promptForKeyFrom:(UIViewController *)presenter completion:(void (^)(BOOL))completion {
