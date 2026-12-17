@@ -282,7 +282,7 @@
 "preference.detail.custom_env" = "This option is under construction. Create and edit custom_env.txt in the meantime.";
 
 "preference.title.debug_always_attached_jit" = "Keep attached to StikDebug";
-"preference.detail.debug_always_attached_jit" = "Enable this if your mods require loading .dylib at runtime. When this is on, StikDebug's PiP should not be closed during gameplay.";
+"preference.detail.debug_always_attached_jit" = "Enable this if your mods require loading .dylib at runtime. When this is on and using StikDebug for JIT, do not close StikDebug during gameplay.";
 "preference.title.debug_skip_wait_jit" = "Skip \"Waiting for JIT\" dialog";
 "preference.detail.debug_skip_wait_jit" = "This does not allow you to launch without JIT, instead this skips debugger check, because check fails on certain jailbreaks.";
 "preference.title.debug_ipad_ui" = "Unlock iPadOS UI";
@@ -531,7 +531,7 @@
 "preference.title.jit_builtin" = "Built-in StikJIT";
 "preference.detail.jit_builtin" = "Enable JIT from inside Amethyst. Needs iOS 17.4+. LiveContainer users must turn on Helper Process Support.";
 "preference.title.jit_pairing_file" = "JIT pairing file";
-"preference.detail.jit_pairing_file" = "Add, change or remove the file. Needs iOS 17.4+. LiveContainer users must turn on Helper Process Support.";
+"preference.detail.jit_pairing_file" = "Add, change or remove the pairing file used to self-enable JIT..";
 "jit.pairing.prompt.title" = "Pairing file";
 "jit.pairing.prompt.message" = "In order to self-enable JIT, Amethyst needs your pairing file.";
 "jit.pairing.choose" = "Choose pairing file";
@@ -543,7 +543,7 @@
 "jit.pairing.remove" = "Remove";
 "jit.pairing.confirm_remove" = "Remove the pairing file?";
 "jit.pairing.invalid" = "This is not a valid remote pairing file.";
-"jit.wait.message" = "Make sure LocalDevVPN is connected. The first launch after a restart needs internet.";
+"jit.wait.message" = "Make sure your loopback VPN is connected. If not, connect to it and press "Play" again.";
 "jit.error.task_allow" = "This installation cannot use JIT (get-task-allow is missing). Sideload with a development certificate.";
 "jit.error.no_pairing" = "The pairing file could not be read.";
 "jit.error.no_helper" = "The JIT helper is missing. Reinstall and keep app extensions.";
