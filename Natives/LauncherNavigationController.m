@@ -131,6 +131,10 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         selector:@selector(receiveNotification:) 
         name:@"InstallModpack"
         object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self
+        selector:@selector(receiveNotification:)
+        name:@"InstallModpackFile"
+        object:nil];
 
     if ([BaseAuthenticator.current isKindOfClass:MicrosoftAuthenticator.class]) {
         // Perform token refreshment on startup
@@ -357,29 +361,35 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         return;
     }
 
+    if (object != self.task.progress || self.task.progress.cancelled) return;
     // Calculate download speed and ETA
     static CGFloat lastMsTime;
     static NSUInteger lastSecTime, lastCompletedUnitCount;
     NSProgress *progress = self.task.textProgress;
     struct timeval tv;
     gettimeofday(&tv, NULL); 
-    NSInteger completedUnitCount = self.task.progress.totalUnitCount * self.task.progress.fractionCompleted;
+    NSInteger completedUnitCount = self.task.canCancelPack ? self.task.progress.completedUnitCount :
+        self.task.progress.totalUnitCount * self.task.progress.fractionCompleted;
     progress.completedUnitCount = completedUnitCount;
     if (lastSecTime < tv.tv_sec) {
         CGFloat currentTime = tv.tv_sec + tv.tv_usec / 1000000.0;
-        NSInteger throughput = (completedUnitCount - lastCompletedUnitCount) / (currentTime - lastMsTime);
+        NSInteger throughput = completedUnitCount > lastCompletedUnitCount ? (completedUnitCount - lastCompletedUnitCount) / (currentTime - lastMsTime) : 0;
         progress.throughput = @(throughput);
-        progress.estimatedTimeRemaining = @((progress.totalUnitCount - completedUnitCount) / throughput);
+        progress.estimatedTimeRemaining = throughput > 0 ? @((progress.totalUnitCount - completedUnitCount) / throughput) : nil;
         lastCompletedUnitCount = completedUnitCount;
         lastSecTime = tv.tv_sec;
         lastMsTime = currentTime;
     }
 
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (object != self.task.progress || self.task.progress.cancelled) return;
         self.progressText.text = progress.localizedAdditionalDescription;
 
-        if (!progress.finished) return;
+        if (!progress.finished || !self.task.progress.finished) return;
+        [self.task.progress removeObserver:self forKeyPath:@"fractionCompleted" context:ProgressObserverContext];
+        NSString *report = self.task.skippedPackReport;
         [self.progressVC dismissModalViewControllerAnimated:NO];
+        self.progressVC = nil;
 
         self.progressViewMain.observedProgress = nil;
         if (self.task.metadata) {
@@ -392,33 +402,53 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         }
         self.task = nil;
         [self setInteractionEnabled:YES forDownloading:YES];
+        if (report.length) NSLog(@"[CurseForge] Showing the skipped files report");
+        if (report.length) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:localize(@"pack.skipped.title", nil)
+                message:report preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:localize(@"Copy", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                UIPasteboard.generalPasteboard.string = report;
+            }]];
+            [alert addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleCancel handler:nil]];
+            UIViewController *presenter = self;
+            while (presenter.presentedViewController && !presenter.presentedViewController.isBeingDismissed)
+                presenter = presenter.presentedViewController;
+            [presenter presentViewController:alert animated:YES completion:nil];
+        });
     });
 }
 
 - (void)receiveNotification:(NSNotification *)notification {
-    if (![notification.name isEqualToString:@"InstallModpack"]) {
+    BOOL fromFile = [notification.name isEqualToString:@"InstallModpackFile"];
+    if (!fromFile && ![notification.name isEqualToString:@"InstallModpack"]) {
         return;
     }
+    if (self.task) return;
     [self setInteractionEnabled:NO forDownloading:YES];
-    self.task = [MinecraftResourceDownloadTask new];
-    NSDictionary *userInfo = notification.userInfo;
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        __weak LauncherNavigationController *weakSelf = self;
-        self.task.handleError = ^{
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [weakSelf setInteractionEnabled:YES forDownloading:YES];
-                weakSelf.task = nil;
-                weakSelf.progressVC = nil;
-            });
-        };
-        [self.task downloadModpackFromAPI:notification.object detail:userInfo[@"detail"] atIndex:[userInfo[@"index"] unsignedLongValue]];
+    MinecraftResourceDownloadTask *task = [MinecraftResourceDownloadTask new];
+    self.task = task;
+    task.packPresenter = self;
+    [task prepareForDownload];
+    __weak LauncherNavigationController *weakSelf = self;
+    __weak MinecraftResourceDownloadTask *weakTask = task;
+    task.handleError = ^{
         dispatch_async(dispatch_get_main_queue(), ^{
-            self.progressViewMain.observedProgress = self.task.progress;
-            [self.task.progress addObserver:self
-                forKeyPath:@"fractionCompleted"
-                options:NSKeyValueObservingOptionInitial
-                context:ProgressObserverContext];
+            LauncherNavigationController *owner = weakSelf;
+            if (!owner.task || owner.task != weakTask) return;
+            [owner.task.progress removeObserver:owner forKeyPath:@"fractionCompleted" context:ProgressObserverContext];
+            owner.progressViewMain.observedProgress = nil;
+            [owner.progressVC dismissViewControllerAnimated:NO completion:nil];
+            owner.progressVC = nil;
+            owner.task = nil;
+            [owner setInteractionEnabled:YES forDownloading:YES];
         });
+    };
+    self.progressViewMain.observedProgress = task.progress;
+    [task.progress addObserver:self forKeyPath:@"fractionCompleted" options:NSKeyValueObservingOptionInitial context:ProgressObserverContext];
+    NSDictionary *userInfo = notification.userInfo;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        if (fromFile) [task installModpackFromFile:userInfo[@"path"]];
+        else [task downloadModpackFromAPI:notification.object detail:userInfo[@"detail"] atIndex:[userInfo[@"index"] unsignedIntegerValue]];
     });
 }
 

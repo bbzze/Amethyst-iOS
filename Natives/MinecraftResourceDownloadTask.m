@@ -2,6 +2,9 @@
 
 #import "authenticator/BaseAuthenticator.h"
 #import "installer/modpack/ModpackAPI.h"
+#import "installer/modpack/ModrinthAPI.h"
+#import "installer/modpack/CurseForgeAPI.h"
+#import "installer/modpack/CurseForgePack.h"
 #import "AFNetworking.h"
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
@@ -266,7 +269,11 @@
 #pragma mark - Modpack installation
 
 - (void)downloadModpackFromAPI:(ModpackAPI *)api detail:(NSDictionary *)modDetail atIndex:(NSUInteger)selectedVersion {
-    [self prepareForDownload];
+    if (!self.progress) [self prepareForDownload];
+    if ([api isKindOfClass:CurseForgeAPI.class]) {
+        [CurseForgePack download:modDetail index:selectedVersion api:(CurseForgeAPI *)api task:self];
+        return;
+    }
 
     NSString *url = modDetail[@"versionUrls"][selectedVersion];
     NSUInteger size = [modDetail[@"versionSizes"][selectedVersion] unsignedLongLongValue];
@@ -280,6 +287,52 @@
         [api downloader:self submitDownloadTasksFromPackage:packagePath toPath:path];
     }];
     [task resume];
+}
+
+- (void)installModpackFromFile:(NSString *)packagePath {
+    if (!self.progress) [self prepareForDownload];
+
+    NSError *error;
+    UZKArchive *archive = [[UZKArchive alloc] initWithPath:packagePath error:&error];
+    if (!archive || error) {
+        [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
+        [self finishDownloadWithErrorString:[NSString stringWithFormat:localize(@"content.modpack.error_open", nil), error.localizedDescription ?: localize(@"pack.invalid", nil)]];
+        return;
+    }
+    NSArray *names = [archive listFilenames:&error];
+    BOOL curse = [names containsObject:@"manifest.json"];
+    BOOL modrinth = [names containsObject:@"modrinth.index.json"];
+    if (curse == modrinth || [names indexesOfObjectsPassingTest:^BOOL(NSString *name, NSUInteger i, BOOL *stop) {
+        return [name isEqual:@"manifest.json"] || [name isEqual:@"modrinth.index.json"];
+    }].count != 1) {
+        [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
+        [self finishDownloadWithErrorString:localize(@"pack.invalid", nil)];
+        return;
+    }
+    if (curse) {
+        [[CurseForgeAPI new] downloader:self submitDownloadTasksFromPackage:packagePath toPath:nil];
+        return;
+    }
+    NSData *indexData = [archive extractDataFromFile:@"modrinth.index.json" error:&error];
+    id index = indexData ? [NSJSONSerialization JSONObjectWithData:indexData options:kNilOptions error:&error] : nil;
+    if (![index isKindOfClass:NSDictionary.class] || ![index[@"name"] isKindOfClass:NSString.class]) {
+        [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
+        [self finishDownloadWithErrorString:localize(@"content.modpack.error_not_mrpack", nil)];
+        return;
+    }
+
+    NSString *name = [[index[@"name"] lowercaseString] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    name = [name stringByReplacingOccurrencesOfString:@" " withString:@"_"];
+    name = [name stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+    name = [name stringByReplacingOccurrencesOfString:@"\\" withString:@"_"];
+    while ([name hasPrefix:@"."]) name = [name substringFromIndex:1];
+    if (name.length == 0) name = @"modpack";
+
+    // No icon comes with an .mrpack, so don't reuse one left over from an earlier install
+    [NSFileManager.defaultManager removeItemAtPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"icon.png"] error:nil];
+
+    NSString *path = [NSString stringWithFormat:@"%s/custom_gamedir/%@", getenv("GAME_DIR"), name];
+    [[ModrinthAPI new] downloader:self submitDownloadTasksFromPackage:packagePath toPath:path];
 }
 
 #pragma mark - Utilities

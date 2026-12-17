@@ -7,6 +7,7 @@
 @interface ModpackAPI : NSObject
 @property(nonatomic) NSString *baseURL;
 @property(nonatomic) NSError *lastError;
+@property(nonatomic) NSInteger lastHTTPStatus;
 @property(nonatomic) BOOL reachedLastPage;
 
 - (instancetype)initWithURL:(NSString *)url;

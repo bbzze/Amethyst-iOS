@@ -10,6 +10,11 @@
             return;
         }
         NSString *fileName = [fileInfo.filename substringFromIndex:dir.length+1];
+        if ([fileName.pathComponents containsObject:@".."]) {
+            if (error) *error = [NSError errorWithDomain:@"ModpackUtils" code:1 userInfo:@{NSLocalizedDescriptionKey: @"Unsafe file path in modpack archive"}];
+            *stop = YES;
+            return;
+        }
         NSString *destItemPath = [path stringByAppendingPathComponent:fileName];
         NSString *destDirPath = fileInfo.isDirectory ? destItemPath : destItemPath.stringByDeletingLastPathComponent;
         BOOL createdDir = [NSFileManager.defaultManager createDirectoryAtPath:destDirPath

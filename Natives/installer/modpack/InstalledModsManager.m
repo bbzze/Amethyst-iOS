@@ -3,6 +3,7 @@
 #import "ModrinthAPI.h"
 #import "CurseForgeAPI.h"
 #import "ModrinthSearchFilters.h"
+#import "LauncherPreferences.h"
 #import <CommonCrypto/CommonDigest.h>
 
 static NSString *IMString(id value) { return [value isKindOfClass:NSString.class] ? value : @""; }
@@ -22,6 +23,11 @@ static NSError *IMError(NSString *key, NSString *detail) {
     return [NSError errorWithDomain:@"InstalledMods" code:1 userInfo:@{NSLocalizedDescriptionKey:message}];
 }
 static ModpackAPI *IMAPI(NSString *provider) { return [provider isEqual:@"curseforge"] ? [CurseForgeAPI new] : [ModrinthAPI new]; }
+// How many lookups run at the same time, from the settings (1 to 10, 6 when it was never set)
+static int IMParallelLookups(void) {
+    NSInteger value = getPrefInt(@"general.parallel_downloads");
+    return value <= 0 ? 6 : (int)MIN(value, 10);
+}
 static NSString *IMID(NSString *provider, NSString *project) { return [NSString stringWithFormat:@"%@:%@", provider, project]; }
 static BOOL IMValidEntry(NSDictionary *entry, NSString *directory, NSError **error) {
     NSString *name = entry[@"filename"];
@@ -114,6 +120,18 @@ static void IMApplyStatus(NSMutableDictionary *row, NSDictionary *status) {
         }
         if (api.lastError) for (NSMutableDictionary *entry in entries) if (!entry[@"version"]) entry[@"lookupError"] = api.lastError.localizedDescription;
     }
+    if (identify) {
+        NSMutableArray *missingProjects = [NSMutableArray new], *missingCurseForge = [NSMutableArray new];
+        for (NSDictionary *entry in entries) {
+            NSString *project = IMString(entry[@"version"][@"project_id"]);
+            if (!project.length || projects[IMID(entry[@"provider"], project)]) continue;
+            NSMutableArray *list = [entry[@"provider"] isEqual:@"curseforge"] ? missingCurseForge : missingProjects;
+            if (![list containsObject:project]) [list addObject:project];
+        }
+        // One request for all of them, the single lookups below are then answered from the cache
+        if (missingProjects.count) [[ModrinthAPI new] projectsForIDs:missingProjects];
+        if (missingCurseForge.count && CurseForgeAPI.isConfigured) [[CurseForgeAPI new] projectsForIDs:missingCurseForge];
+    }
     for (NSMutableDictionary *entry in entries) {
         NSDictionary *version = entry[@"version"];
         NSString *project = IMString(version[@"project_id"]), *provider = entry[@"provider"];
@@ -143,27 +161,107 @@ static void IMApplyStatus(NSMutableDictionary *row, NSDictionary *status) {
     ModManagerLog(@"Checking %lu mod file(s) for updates (Minecraft %@, loader %@)", (unsigned long)entries.count, filters[@"mcVersion"], filters[@"loader"]);
     NSMutableArray *result = [NSMutableArray new]; NSMutableDictionary *catalog = [NSMutableDictionary new];
     NSUInteger available = 0, failed = 0;
+
+    // The servers are asked about several projects at the same time, one request per project and one
+    // for every file that still lacks its version details. Waiting on them one by one is what was slow.
+    NSMutableArray *lookups = [NSMutableArray new]; NSMutableSet *queued = [NSMutableSet new]; NSMutableDictionary *details = [NSMutableDictionary new];
+
+    // Modrinth can answer for every installed file in one request. A project it can't answer for (no
+    // matching version, an unusable file, a failed request) still goes through the per project lookup.
+    NSMutableDictionary *bulkStatus = [NSMutableDictionary new];
+    NSMutableArray *hashes = [NSMutableArray new], *detailIDs = [NSMutableArray new], *curseForgeProjects = [NSMutableArray new], *curseForgeDetailIDs = [NSMutableArray new];
     for (NSDictionary *entry in entries) {
-        NSMutableDictionary *row = entry.mutableCopy;
+        NSString *project = IMString(entry[@"version"][@"project_id"]);
+        if (!project.length) continue;
+        if ([entry[@"provider"] isEqual:@"curseforge"]) {
+            [curseForgeProjects addObject:project];
+            if (!entry[@"version"][@"dependencies"] && IMString(entry[@"version"][@"id"]).length) [curseForgeDetailIDs addObject:entry[@"version"][@"id"]];
+            continue;
+        }
+        if (IMString(entry[@"sha1"]).length) [hashes addObject:entry[@"sha1"]];
+        if (!entry[@"version"][@"dependencies"] && IMString(entry[@"version"][@"id"]).length) [detailIDs addObject:entry[@"version"][@"id"]];
+    }
+    NSDictionary *latestByHash = hashes.count ? [[ModrinthAPI new] latestVersionsForFileHashes:hashes filters:filters] : nil;
+    for (NSDictionary *entry in latestByHash ? entries : @[]) {
         NSString *project = IMString(entry[@"version"][@"project_id"]), *provider = entry[@"provider"];
-        if (project.length) {
-            NSString *key = IMID(provider, project);
-            NSDictionary *status = catalog[key];
-            ModpackAPI *api = IMAPI(provider);
-            if (!status) {
+        NSDictionary *latest = latestByHash[IMString(entry[@"sha1"])];
+        if (!project.length || [provider isEqual:@"curseforge"] || !latest) continue;
+        NSString *key = IMID(provider, project);
+        if (bulkStatus[key] || ![IMString(latest[@"project_id"]) isEqual:project] || [latest[@"downloadUnavailable"] boolValue] || ![ModrinthModInstallation jarFileForVersion:latest]) continue;
+        bulkStatus[key] = @{@"latest": latest, @"error": @"", @"checked": @YES};
+    }
+    if (detailIDs.count) [[ModrinthAPI new] versionsForIDs:detailIDs];
+
+    // CurseForge has the same kind of bulk lookup, for each project's newest matching file
+    if (curseForgeProjects.count && CurseForgeAPI.isConfigured) {
+        CurseForgeAPI *curseForge = [CurseForgeAPI new];
+        NSDictionary *latestByProject = [curseForge latestVersionsForProjects:curseForgeProjects filters:filters];
+        for (NSString *project in latestByProject) {
+            NSDictionary *latest = latestByProject[project];
+            NSString *key = IMID(@"curseforge", project);
+            if (bulkStatus[key] || [latest[@"downloadUnavailable"] boolValue] || ![ModrinthModInstallation jarFileForVersion:latest]) continue;
+            bulkStatus[key] = @{@"latest": latest, @"error": @"", @"checked": @YES};
+        }
+        if (curseForgeDetailIDs.count) [curseForge versionsForFileIDs:curseForgeDetailIDs];
+    }
+
+    for (NSUInteger index = 0; index < entries.count; index++) {
+        NSDictionary *entry = entries[index];
+        NSString *project = IMString(entry[@"version"][@"project_id"]), *provider = entry[@"provider"];
+        if (!project.length) continue;
+        NSString *key = IMID(provider, project);
+        if (![queued containsObject:key] && bulkStatus[key]) {
+            [queued addObject:key];
+            catalog[key] = bulkStatus[key];
+        } else if (![queued containsObject:key]) {
+            [queued addObject:key];
+            [lookups addObject:^{
+                ModpackAPI *api = IMAPI(provider);
                 NSArray *versions = [api versionsForProject:project filters:filters];
                 if (versions) versions = [ModrinthSearchFilters versions:versions matchingFilters:filters];
                 NSDictionary *latest;
                 for (NSDictionary *version in [versions sortedArrayUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"date_published" ascending:NO]]]) if (![version[@"downloadUnavailable"] boolValue] && [ModrinthModInstallation jarFileForVersion:version]) { latest = version; break; }
-                status = @{@"latest": latest ?: @{}, @"error": api.lastError.localizedDescription ?: @"", @"checked": @(versions != nil)};
-                catalog[key] = status;
+                NSDictionary *status = @{@"latest": latest ?: @{}, @"error": api.lastError.localizedDescription ?: @"", @"checked": @(versions != nil)};
+                @synchronized (catalog) { catalog[key] = status; }
                 if (api.lastError) ModManagerLog(@"Update check failed for %@: %@", entry[@"project"][@"title"] ?: entry[@"filename"], api.lastError.localizedDescription);
-            }
+            }];
+        }
+        if (!entry[@"version"][@"dependencies"]) {
+            [lookups addObject:^{
+                ModpackAPI *api = IMAPI(provider);
+                NSDictionary *found = [api versionForID:entry[@"version"][@"id"] projectID:project];
+                @synchronized (details) { details[@(index)] = @{@"version": found ?: NSNull.null, @"error": api.lastError.localizedDescription ?: @""}; }
+            }];
+        }
+    }
+    dispatch_semaphore_t slots = dispatch_semaphore_create(IMParallelLookups());
+    dispatch_group_t group = dispatch_group_create();
+    for (id item in lookups) {
+        void (^lookup)(void) = item;
+        dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
+        dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            @autoreleasepool { lookup(); }
+            dispatch_semaphore_signal(slots);
+        });
+    }
+    dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+
+    for (NSUInteger index = 0; index < entries.count; index++) {
+        NSDictionary *entry = entries[index];
+        NSMutableDictionary *row = entry.mutableCopy;
+        NSString *project = IMString(entry[@"version"][@"project_id"]), *provider = entry[@"provider"];
+        if (project.length) {
+            NSDictionary *status = catalog[IMID(provider, project)];
             NSDictionary *current = entry[@"version"];
-            if (!current[@"dependencies"]) current = [api versionForID:current[@"id"] projectID:project] ?: current;
+            NSString *lookupError = @"";
+            if (!current[@"dependencies"]) {
+                NSDictionary *found = details[@(index)];
+                if ([found[@"version"] isKindOfClass:NSDictionary.class]) current = found[@"version"];
+                lookupError = found[@"error"] ?: @"";
+            }
             row[@"version"] = current;
             IMApplyStatus(row, status);
-            if (![row[@"updateError"] length] && api.lastError.localizedDescription.length) row[@"updateError"] = api.lastError.localizedDescription;
+            if (![row[@"updateError"] length] && lookupError.length) row[@"updateError"] = lookupError;
             if (row[@"update"]) { available++; ModManagerLog(@"Update available: %@ %@ -> %@", entry[@"project"][@"title"] ?: entry[@"filename"], IMVersionLabel(row[@"version"]), IMVersionLabel(row[@"update"])); }
             if ([row[@"updateError"] length]) failed++;
         }
@@ -210,6 +308,15 @@ static void IMApplyStatus(NSMutableDictionary *row, NSDictionary *status) {
         return project.length ? nameFor(provider, project) : file.length ? file : IMString(dep[@"version_id"]);
     };
     ModManagerLog(@"Planning changes for %lu installed file(s), %lu requested change(s)", (unsigned long)entries.count, (unsigned long)requested.count);
+    // Version details that are missing are fetched in one request, the lookups below then come from the cache
+    NSMutableArray *detailIDs = [NSMutableArray new], *curseForgeDetailIDs = [NSMutableArray new];
+    for (NSDictionary *entry in entries) {
+        if (![entry[@"enabled"] boolValue] || !IMString(entry[@"version"][@"project_id"]).length || entry[@"version"][@"dependencies"] || !IMString(entry[@"version"][@"id"]).length) continue;
+        NSMutableArray *target = [entry[@"provider"] isEqual:@"curseforge"] ? curseForgeDetailIDs : detailIDs;
+        [target addObject:entry[@"version"][@"id"]];
+    }
+    if (detailIDs.count) [[ModrinthAPI new] versionsForIDs:detailIDs];
+    if (curseForgeDetailIDs.count && CurseForgeAPI.isConfigured) [[CurseForgeAPI new] versionsForFileIDs:curseForgeDetailIDs];
     NSMutableDictionary *selected = [NSMutableDictionary new], *providers = [NSMutableDictionary new], *explicit = [NSMutableDictionary new], *pins = [NSMutableDictionary new], *disabled = [NSMutableDictionary new];
     for (NSDictionary *entry in entries) {
         NSString *project = IMString(entry[@"version"][@"project_id"]), *provider = entry[@"provider"];
@@ -227,6 +334,15 @@ static void IMApplyStatus(NSMutableDictionary *row, NSDictionary *status) {
         NSString *key = IMID(provider, project); selected[key] = version; explicit[key] = version[@"id"]; providers[key] = provider; disabled[key] = request[@"disabled"] ?: @NO;
         ModManagerLog(@"Requested: %@ %@ (%@)", nameFor(provider, project), IMVersionLabel(version), provider);
     }
+    // Versions that dependencies pin are fetched together as well
+    NSMutableArray *pinnedIDs = [NSMutableArray new];
+    for (NSString *key in selected) {
+        if ([providers[key] isEqual:@"curseforge"]) continue;
+        for (id dep in [selected[key][@"dependencies"] isKindOfClass:NSArray.class] ? selected[key][@"dependencies"] : @[]) {
+            if ([dep isKindOfClass:NSDictionary.class] && [dep[@"dependency_type"] isEqual:@"required"] && IMString(dep[@"version_id"]).length) [pinnedIDs addObject:dep[@"version_id"]];
+        }
+    }
+    if (pinnedIDs.count) [[ModrinthAPI new] versionsForIDs:pinnedIDs];
     // Revisit dependencies after pinned versions replace a candidate. Detect cycles by version ID.
     NSMutableSet *visited = [NSMutableSet new]; NSMutableArray *queue = selected.allKeys.mutableCopy;
     NSUInteger steps = 0;

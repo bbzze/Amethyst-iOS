@@ -143,6 +143,8 @@ add_executable(AngelAuraAmethyst
   installer/modpack/ModpackUtils.m
   installer/modpack/ModpackAPI.m
   installer/modpack/CurseForgeAPI.m
+  installer/modpack/CurseForgePack.m
+  installer/modpack/ProfileArchive.m
   installer/modpack/ModrinthAPI.m
   installer/modpack/ModrinthSearchFilters.m
   installer/modpack/InstalledModsManager.m

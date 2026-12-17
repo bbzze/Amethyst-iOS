@@ -1,3 +1,4 @@
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "LauncherMenuViewController.h"
 #import "LauncherNavigationController.h"
 #import "LauncherPreferences.h"
@@ -15,6 +16,7 @@
 #import "installer/FabricInstallViewController.h"
 #import "installer/ForgeInstallViewController.h"
 #import "installer/ModpackInstallViewController.h"
+#import "installer/modpack/ProfileArchive.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
 
@@ -23,9 +25,10 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
     kProfiles
 };
 
-@interface LauncherProfilesViewController () //<UIContextMenuInteractionDelegate>
+@interface LauncherProfilesViewController () <UIDocumentPickerDelegate> //<UIContextMenuInteractionDelegate>
 
 @property(nonatomic) UIBarButtonItem *createButtonItem;
+@property(nonatomic) ProfileArchive *archiveExport;
 @end
 
 @implementation LauncherProfilesViewController
@@ -73,6 +76,11 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
             actionWithTitle:@"Modpack" image:nil
             identifier:@"modpack" handler:^(UIAction *action) {
                 [self actionCreateModpackProfile];
+            }],
+        [UIAction
+            actionWithTitle:localize(@"pack.import", nil) image:nil
+            identifier:@"mrpack" handler:^(UIAction *action) {
+                [self actionImportModpack];
             }]
     ]];
     self.createButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd menu:createMenu];
@@ -82,6 +90,12 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshProfiles:)
+        name:PLProfilesDidChangeNotification object:nil];
+}
+
+- (void)refreshProfiles:(NSNotification *)notification {
+    dispatch_async(dispatch_get_main_queue(), ^{ [self.tableView reloadData]; });
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -116,6 +130,25 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 - (void)actionCreateModpackProfile {
     ModpackInstallViewController *vc = [ModpackInstallViewController new];
     [self presentNavigatedViewController:vc];
+}
+
+- (void)actionImportModpack {
+    NSMutableArray<UTType *> *types = [NSMutableArray arrayWithObject:UTTypeZIP];
+    UTType *mrpackType = [UTType typeWithFilenameExtension:@"mrpack"];
+    if (mrpackType) [types addObject:mrpackType];
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+        initForOpeningContentTypes:types asCopy:YES];
+    picker.delegate = self;
+    picker.modalPresentationStyle = UIModalPresentationFormSheet;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url = urls.firstObject;
+    if (!url) return;
+    [NSNotificationCenter.defaultCenter
+        postNotificationName:@"InstallModpackFile"
+        object:nil userInfo:@{@"path": url.path}];
 }
 
 - (void)actionEditProfile:(NSDictionary *)profile {
@@ -229,6 +262,22 @@ typedef NS_ENUM(NSUInteger, LauncherProfilesTableSection) {
 }
 
 #pragma mark Context Menu configuration
+
+- (UIContextMenuConfiguration *)tableView:(UITableView *)tableView contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath point:(CGPoint)point {
+    if (indexPath.section != kProfiles) return nil;
+    NSDictionary *profile = PLProfiles.current.profiles.allValues[indexPath.row];
+    __weak typeof(self) weakSelf = self;
+    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested) {
+        UIAction *export = [UIAction actionWithTitle:localize(@"backup.title", nil) image:[UIImage systemImageNamed:@"square.and.arrow.up"]
+            identifier:nil handler:^(UIAction *action) {
+                LauncherProfilesViewController *owner = weakSelf;
+                owner.archiveExport = [ProfileArchive new];
+                [owner.archiveExport exportProfile:profile from:owner];
+            }];
+        return [UIMenu menuWithTitle:profile[@"name"] children:@[export]];
+    }];
+}
+
 
 - (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath
 {

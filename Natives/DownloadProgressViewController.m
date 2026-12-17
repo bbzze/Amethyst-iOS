@@ -21,6 +21,9 @@ static void *TotalProgressObserverContext = &TotalProgressObserverContext;
 - (void)loadView {
     [super loadView];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(actionClose)];
+    if (self.task.canCancelPack) {
+        self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"Cancel", nil) style:UIBarButtonItemStylePlain target:self action:@selector(cancelPack)];
+    }
     self.tableView.allowsSelection = NO;
 
     // Load WFWorkflowProgressView
@@ -39,6 +42,11 @@ static void *TotalProgressObserverContext = &TotalProgressObserverContext;
     [super viewDidDisappear:animated];
     
 [self.task.textProgress removeObserver:self forKeyPath:@"fractionCompleted"];
+}
+
+- (void)cancelPack {
+    if (self.task.canCancelPack) [self.task.progress cancel];
+    [self actionClose];
 }
 
 - (void)actionClose {
@@ -73,7 +81,7 @@ static void *TotalProgressObserverContext = &TotalProgressObserverContext;
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
 {
-    return self.task.fileList.count;
+    return MIN(self.task.fileList.count, self.task.progressList.count);
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath

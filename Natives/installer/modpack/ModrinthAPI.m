@@ -4,6 +4,50 @@
 #import "ModrinthSearchFilters.h"
 #import "PLProfiles.h"
 
+static NSString *MRText(id value) {
+    return [value isKindOfClass:NSString.class] ? value : @"";
+}
+
+static NSString *MRListJSON(NSArray *items) {
+    return [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:items options:0 error:nil] encoding:NSUTF8StringEncoding];
+}
+
+// Version and project details are kept for a few minutes, so a bulk lookup also answers the single lookups after it
+static NSMutableDictionary *MRCache(NSString *name) {
+    static NSMutableDictionary *caches;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ caches = [NSMutableDictionary new]; });
+    @synchronized (caches) {
+        NSMutableDictionary *cache = caches[name];
+        if (!cache) caches[name] = cache = [NSMutableDictionary new];
+        return cache;
+    }
+}
+
+static NSDictionary *MRCached(NSString *name, NSString *key) {
+    NSMutableDictionary *cache = MRCache(name);
+    @synchronized (cache) {
+        NSDictionary *hit = cache[key];
+        if (!hit) return nil;
+        if (-[hit[@"time"] timeIntervalSinceNow] > 600) {
+            [cache removeObjectForKey:key];
+            return nil;
+        }
+        return hit[@"value"];
+    }
+}
+
+static void MRStore(NSString *name, NSString *key, NSDictionary *value) {
+    NSMutableDictionary *cache = MRCache(name);
+    @synchronized (cache) {
+        cache[key] = @{@"value": value, @"time": NSDate.date};
+    }
+}
+
+static NSDictionary *MRProject(NSDictionary *item, NSString *projectID) {
+    return @{@"id": item[@"id"], @"provider": @"modrinth", @"contentType": @"mod", @"title": item[@"title"] ?: projectID, @"description": item[@"description"] ?: @"", @"imageUrl": [item[@"icon_url"] isKindOfClass:NSString.class] ? item[@"icon_url"] : @"", @"author": @"", @"websiteUrl": [@"https://modrinth.com/mod/" stringByAppendingString:projectID]};
+}
+
 @implementation ModrinthAPI
 
 - (instancetype)init {
@@ -83,13 +127,87 @@
 }
 
 - (NSDictionary *)projectForID:(NSString *)projectID {
+    NSDictionary *cached = MRCached(@"project", projectID);
+    if (cached) return cached;
     id item = [self getEndpoint:[@"project/" stringByAppendingString:projectID] params:nil];
     if (![item isKindOfClass:NSDictionary.class] || ![item[@"id"] isKindOfClass:NSString.class]) return nil;
-    return @{@"id": item[@"id"], @"provider": @"modrinth", @"contentType": @"mod", @"title": item[@"title"] ?: projectID, @"description": item[@"description"] ?: @"", @"imageUrl": [item[@"icon_url"] isKindOfClass:NSString.class] ? item[@"icon_url"] : @"", @"author": @"", @"websiteUrl": [@"https://modrinth.com/mod/" stringByAppendingString:projectID]};
+    NSDictionary *project = MRProject(item, projectID);
+    MRStore(@"project", projectID, project);
+    return project;
 }
 - (NSDictionary *)versionForID:(NSString *)versionID projectID:(NSString *)projectID {
+    NSDictionary *cached = MRCached(@"version", versionID);
+    if (cached) return cached;
     id item = [self getEndpoint:[@"version/" stringByAppendingString:versionID] params:nil];
-    return [item isKindOfClass:NSDictionary.class] && [item[@"id"] isKindOfClass:NSString.class] ? item : nil;
+    if (![item isKindOfClass:NSDictionary.class] || ![item[@"id"] isKindOfClass:NSString.class]) return nil;
+    MRStore(@"version", versionID, item);
+    return item;
+}
+
+- (NSDictionary<NSString *, NSDictionary *> *)versionsForIDs:(NSArray<NSString *> *)ids {
+    NSMutableDictionary *result = [NSMutableDictionary new];
+    NSMutableArray *missing = [NSMutableArray new];
+    for (NSString *versionID in ids) {
+        if (!MRText(versionID).length || result[versionID] || [missing containsObject:versionID]) continue;
+        NSDictionary *cached = MRCached(@"version", versionID);
+        if (cached) result[versionID] = cached; else [missing addObject:versionID];
+    }
+    for (NSUInteger start = 0; start < missing.count; start += 100) {
+        NSArray *chunk = [missing subarrayWithRange:NSMakeRange(start, MIN(100, missing.count - start))];
+        id response = [self getEndpoint:@"versions" params:@{@"ids": MRListJSON(chunk)}];
+        // On a failure the single lookups still work, so hand back what was found
+        if (![response isKindOfClass:NSArray.class]) break;
+        for (id item in response) {
+            if (![item isKindOfClass:NSDictionary.class] || !MRText(item[@"id"]).length) continue;
+            MRStore(@"version", item[@"id"], item);
+            result[item[@"id"]] = item;
+        }
+    }
+    return result;
+}
+
+- (NSDictionary<NSString *, NSDictionary *> *)projectsForIDs:(NSArray<NSString *> *)ids {
+    NSMutableDictionary *result = [NSMutableDictionary new];
+    NSMutableArray *missing = [NSMutableArray new];
+    for (NSString *projectID in ids) {
+        if (!MRText(projectID).length || result[projectID] || [missing containsObject:projectID]) continue;
+        NSDictionary *cached = MRCached(@"project", projectID);
+        if (cached) result[projectID] = cached; else [missing addObject:projectID];
+    }
+    for (NSUInteger start = 0; start < missing.count; start += 100) {
+        NSArray *chunk = [missing subarrayWithRange:NSMakeRange(start, MIN(100, missing.count - start))];
+        id response = [self getEndpoint:@"projects" params:@{@"ids": MRListJSON(chunk)}];
+        if (![response isKindOfClass:NSArray.class]) break;
+        for (id item in response) {
+            if (![item isKindOfClass:NSDictionary.class] || !MRText(item[@"id"]).length) continue;
+            NSDictionary *project = MRProject(item, item[@"id"]);
+            MRStore(@"project", item[@"id"], project);
+            result[item[@"id"]] = project;
+        }
+    }
+    return result;
+}
+
+- (NSDictionary<NSString *, NSDictionary *> *)latestVersionsForFileHashes:(NSArray<NSString *> *)hashes filters:(NSDictionary *)filters {
+    NSString *game = MRText(filters[@"mcVersion"]), *loader = MRText(filters[@"loader"]);
+    if (![[ModrinthSearchFilters contentTypeForFilters:filters] isEqual:@"mod"]) loader = @"";
+    // The bulk endpoint needs both, otherwise the per project lookup has to answer
+    if (!game.length || !loader.length) return nil;
+    NSMutableArray *unique = [NSMutableArray new];
+    for (NSString *hash in hashes) if (MRText(hash).length && ![unique containsObject:hash]) [unique addObject:hash];
+    NSMutableDictionary *result = [NSMutableDictionary new];
+    for (NSUInteger start = 0; start < unique.count; start += 200) {
+        NSArray *chunk = [unique subarrayWithRange:NSMakeRange(start, MIN(200, unique.count - start))];
+        id response = [self postEndpoint:@"version_files/update" params:@{@"hashes": chunk, @"algorithm": @"sha1", @"loaders": @[loader], @"game_versions": @[game]}];
+        if (![response isKindOfClass:NSDictionary.class]) return nil;
+        for (NSString *hash in response) {
+            NSDictionary *version = response[hash];
+            if (![version isKindOfClass:NSDictionary.class] || !MRText(version[@"id"]).length) continue;
+            MRStore(@"version", version[@"id"], version);
+            result[hash] = version;
+        }
+    }
+    return result;
 }
 
 - (void)loadDetailsOfMod:(NSMutableDictionary *)item {
@@ -136,8 +254,12 @@
 
     PLProfiles *profiles = PLProfiles.current;
 
-    downloader.progress.totalUnitCount = [indexDict[@"files"] count];
     for (NSDictionary *indexFile in indexDict[@"files"]) {
+        NSString *relativePath = indexFile[@"path"];
+        if (![relativePath isKindOfClass:NSString.class] || relativePath.isAbsolutePath || [relativePath.pathComponents containsObject:@".."]) {
+            [downloader finishDownloadWithErrorString:[NSString stringWithFormat:localize(@"content.modpack.error_unsafe_path", nil), relativePath]];
+            return;
+        }
 /*
         if ([indexFile[@"downloads"] count] > 1) {
             [downloader finishDownloadWithErrorString:[NSString stringWithFormat:@"Unhandled multiple files download %@", indexFile[@"downloads"]]];
@@ -148,13 +270,10 @@
         NSString *sha = indexFile[@"hashes"][@"sha1"];
         NSString *path = [destPath stringByAppendingPathComponent:indexFile[@"path"]];
         NSUInteger size = [indexFile[@"fileSize"] unsignedLongLongValue];
-        NSURLSessionDownloadTask *task = [downloader createDownloadTask:url size:size sha:sha altName:nil toPath:path];
+        NSURLSessionDownloadTask *task = [downloader createDownloadTask:url size:size sha:sha altName:indexFile[@"path"] toPath:path];
         if (task) {
-            [downloader.fileList addObject:indexFile[@"path"]];
             [task resume];
-        } else if (!downloader.progress.cancelled) {
-            downloader.progress.completedUnitCount++;
-        } else {
+        } else if (downloader.progress.cancelled) {
             return; // cancelled
         }
     }
@@ -185,15 +304,26 @@
 
     // Create profile
     NSString *tmpIconPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"icon.png"];
+    NSData *iconData = [NSData dataWithContentsOfFile:tmpIconPath];
+    NSString *icon = iconData ? [NSString stringWithFormat:@"data:image/png;base64,%@", [iconData base64EncodedStringWithOptions:0]] : @"";
     profiles.profiles[indexDict[@"name"]] = @{
         @"gameDir": [NSString stringWithFormat:@"./custom_gamedir/%@", destPath.lastPathComponent],
         @"name": indexDict[@"name"],
         @"lastVersionId": depInfo[@"id"],
-        @"icon": [NSString stringWithFormat:@"data:image/png;base64,%@",
-            [[NSData dataWithContentsOfFile:tmpIconPath]
-            base64EncodedStringWithOptions:0]]
+        @"icon": icon
     }.mutableCopy;
     profiles.selectedProfileName = indexDict[@"name"];
+
+    // Drop the 1 byte set at the start, so the download can finish now that everything is set up
+    downloader.progress.totalUnitCount--;
+    downloader.textProgress.totalUnitCount--;
+    if (downloader.progress.totalUnitCount == 0) {
+        // Nothing needed downloading, invoke the completion observer
+        downloader.progress.totalUnitCount = 1;
+        downloader.progress.completedUnitCount = 1;
+        downloader.textProgress.totalUnitCount = 1;
+        downloader.textProgress.completedUnitCount = 1;
+    }
 }
 
 @end

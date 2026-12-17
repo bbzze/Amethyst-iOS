@@ -150,6 +150,8 @@
 
 "preference.title.check_sha" = "Check files after downloading";
 "preference.detail.check_sha" = "This option forces launcher to check the file hash if it's available. Prevents broken downloads.";
+"preference.title.parallel_downloads" = "Parallel downloads";
+"preference.detail.parallel_downloads" = "How many mods download at the same time when importing mods/modpacks and checking for updates. Higher is faster, but too high can get you rate limited. Maximum is 10.";
 "preference.title.cosmetica" = "Cosmetica Capes";
 "preference.detail.cosmetica" = "Enable capes from Cosmetica (previously Arc). For more information please visit https://cosmetica.cc. Requires OptiFine";
 "preference.title.debug_logging" = "Debug logging";
@@ -493,8 +495,35 @@
 "content.modpack.error_index" = "Failed to parse modrinth.index.json: %@";
 "content.modpack.error_overrides" = "Failed to extract overrides from modpack package: %@";
 "content.modpack.error_client_overrides" = "Failed to extract client-overrides from modpack package: %@";
+"content.modpack.error_not_mrpack" = "This file isn't a Modrinth modpack (.mrpack). It has no modrinth.index.json.";
+"content.modpack.error_unsafe_path" = "The modpack contains an unsafe file path: %@";
 "content.version.release" = "Release";
 "content.version.beta" = "Beta";
 "content.version.alpha" = "Alpha";
 "content.version.recommended" = "Recommended";
 "mods.installed.update_all" = "Update all (%d)";
+
+/* Modpack installation and private folder backups */
+"pack.import" = "Import Modpack (.mrpack or CurseForge .zip)";
+"pack.invalid" = "Choose a Modrinth .mrpack or a CurseForge client ZIP with one valid manifest at the archive root. Folder backups must be unpacked manually.";
+"pack.no_versions" = "No downloadable CurseForge client ZIP with a SHA-1 checksum was found.";
+"pack.loader" = "This pack needs %@ for Minecraft %@. Install the matching loader first, then retry. Unsupported loaders cannot be imported.";
+"pack.integrity" = "The file could not be downloaded or verified.";
+"pack.skipped.title" = "Import complete with missing files";
+"pack.skipped.summary" = "%@ — Skipped files: %lu. Download missing required files before launching. Copy this list for the links and file IDs.\n\n%@";
+"pack.skipped.required" = "Required";
+"pack.skipped.optional" = "Optional";
+"pack.skipped.unavailable" = "Unavailable, restricted or unsupported";
+"pack.rate" = "CurseForge is limiting requests. Wait a few minutes and try again.";
+"pack.key" = "CurseForge rejected the API key. Check the key in Settings and retry.";
+"backup.title" = "Export Folder as ZIP";
+"backup.scan" = "Checking the game folder…";
+"backup.writing" = "Creating ZIP…";
+"backup.preview" = "%@\n%lu files · %@\n\nThis personal backup includes everything in the folder, including mods, worlds, logs and private settings. Keep it private. It is not a CurseForge import ZIP.%@";
+"backup.shared" = "\n\nWarning: This folder may include other profiles and their data.";
+"backup.outside" = "The selected folder is outside the active instance.";
+"backup.unsupported" = "Cannot back up this link or unsupported entry safely: %@";
+"backup.changed" = "The folder changed or a file could not be read. Stop the game and retry.";
+"backup.space" = "Free up storage before exporting the entire game folder.";
+"backup.empty" = "The selected game folder is empty.";
+"pack.instance" = "The active instance changed. Switch back and retry the import.";
