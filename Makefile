@@ -125,6 +125,9 @@ MOBILEGL_SOURCE_DIR	?= $(SOURCEDIR)/Natives/external/MobileGL
 MOLTENVK_LIBRARY    ?= $(SOURCEDIR)/Natives/resources/Frameworks/libMoltenVK.dylib
 MOBILEGL_LOG_LEVEL   ?= MOBILEGL_LOG_LEVEL_INFO
 
+STIKJIT             := $(SOURCEDIR)/Natives/external/StikJIT
+JITHELPER           := $(WORKINGDIR)/jithelper/AmethystJITHelper.appex
+
 # Function to use later for checking dependencies
 METHOD_DEPCHECK   = $(shell $(1) >/dev/null 2>&1 && echo 1)
 
@@ -424,6 +427,24 @@ dep_ame_vulkan:
 		$(SOURCEDIR)/Natives/ctxbridges/vk_loader_shim.c || exit 1
 	echo '[Amethyst v$(VERSION)] dep_ame_vulkan - end'
 
+dep_jithelper:
+ifeq ($(PLATFORM_NAME)-$(IOS)-$(DETECTPLAT),ios-0-Darwin)
+	echo '[Amethyst v$(VERSION)] dep_jithelper - start'
+	rm -rf $(JITHELPER)
+	mkdir -p $(JITHELPER)
+	xcrun --sdk iphoneos swiftc -O -swift-version 5 -parse-as-library -application-extension \
+		-target arm64-apple-ios17.4 -sdk "$(SDKPATH)" -module-name AmethystJITHelper \
+		-I $(STIKJIT)/idevice -I $(STIKJIT)/iokit -L $(STIKJIT)/idevice -lidevice_ffi -lc++ \
+		-framework Foundation -framework JavaScriptCore -framework Network -framework Security \
+		-framework CFNetwork -framework SystemConfiguration -framework IOKit \
+		-Xlinker -dead_strip -Xlinker -e -Xlinker _NSExtensionMain \
+		$(STIKJIT)/Sources/*.swift $(SOURCEDIR)/Natives/JITHelper/JITHelper.swift \
+		-o $(JITHELPER)/AmethystJITHelper
+	sed 's/__VERSION__/$(VERSION)/g' $(SOURCEDIR)/Natives/JITHelper/Info.plist > $(JITHELPER)/Info.plist
+	cp $(STIKJIT)/Scripts/*.js $(JITHELPER)/
+	echo '[Amethyst v$(VERSION)] dep_jithelper - end'
+endif
+
 assets:
 	echo '[Amethyst v$(VERSION)] assets - start'
 	if [ '$(IOS)' = '0' ] && [ '$(DETECTPLAT)' = 'Darwin' ]; then \
@@ -439,7 +460,7 @@ assets:
 	fi
 	echo '[Amethyst v$(VERSION)] assets - end'
 
-payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan java jre assets
+payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan dep_jithelper java jre assets
 	echo '[Amethyst v$(VERSION)] payload - start'
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs)
 	$(call METHOD_DIRCHECK,$(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo)
@@ -460,6 +481,11 @@ payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan java jre assets
 	$(call METHOD_LWJGL_JARS,cp,$(WORKINGDIR)/AngelAuraAmethyst.app)
 	cp -R $(SOURCEDIR)/JavaApp/libs/caciocavallo/* $(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo || exit 1
 	cp -R $(SOURCEDIR)/JavaApp/libs/caciocavallo17/* $(WORKINGDIR)/AngelAuraAmethyst.app/libs_caciocavallo17 || exit 1
+	rm -rf $(WORKINGDIR)/AngelAuraAmethyst.app/PlugIns/AmethystJITHelper.appex
+	if [ -d $(JITHELPER) ]; then \
+		mkdir -p $(WORKINGDIR)/AngelAuraAmethyst.app/PlugIns; \
+		cp -R $(JITHELPER) $(WORKINGDIR)/AngelAuraAmethyst.app/PlugIns/; \
+	fi
 	$(call METHOD_DIRCHECK,$(OUTPUTDIR)/Payload)
 	cp -R $(WORKINGDIR)/AngelAuraAmethyst.app $(OUTPUTDIR)/Payload
 	if [ '$(SLIMMED_ONLY)' != '1' ]; then \
@@ -472,6 +498,9 @@ payload: native dep_mg dep_mobilegl dep_mcmetal dep_ame_vulkan java jre assets
 		ldid -S$(SOURCEDIR)/entitlements.codesign.xml $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/AngelAuraAmethyst; \
 	else \
 		ldid -S$(SOURCEDIR)/entitlements.sideload.xml $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/AngelAuraAmethyst; \
+	fi
+	if [ -d $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/PlugIns/AmethystJITHelper.appex ]; then \
+		ldid -S$(SOURCEDIR)/Natives/JITHelper/entitlements.xml $(OUTPUTDIR)/Payload/AngelAuraAmethyst.app/PlugIns/AmethystJITHelper.appex/AmethystJITHelper; \
 	fi
 	chmod -R 755 $(OUTPUTDIR)/Payload
 	if [ '$(PLATFORM)' != '2' ]; then \

@@ -74,6 +74,15 @@ Amethyst makes use of **just-in-time compilation**, or JIT, to provide usable sp
 (*) AltServer running on the local network is required.
 (#) Only the first time.
 
+### Built-in StikJIT (iOS 17.4+)
+Amethyst can enable JIT by itself using [StikJIT](https://github.com/StikDebug/StikJIT). It is on by default on iOS 26+, and can be switched in Settings under UI Debugging settings.
+1. When sideloading, keep app extensions.
+2. Turn on Developer Mode.
+3. Make a remote pairing file on a computer ([guide](https://github.com/StikDebug/StikDebug-Guide/blob/main/pairing_file.md)) and add it in Amethyst.
+4. Connect LocalDevVPN before launching.
+
+In LiveContainer (3.8.14 or newer), also turn on **Helper Process Support** in Amethyst's app settings. You may need to reinstall Amethyst afterwards. If you use the old StikDebug method instead, turn on **Use LiveContainer's Bundle ID**.
+
 ## Contributors
 Amethyst is amazing, and surprisingly stable, and it wouldn't be this way without the commmunity that helped and contribute to the project! Some notable names:
 

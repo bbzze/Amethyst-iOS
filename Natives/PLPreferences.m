@@ -89,6 +89,8 @@
 
         defaults[@"java"][@"manage_runtime"] = @""; // stub
         defaults[@"debug"] = @{
+            @"jit_builtin": @(NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26),
+            @"jit_pairing_prompted": @NO,
             @"debug_always_attached_jit": @NO,
             @"debug_skip_wait_jit": @NO,
             @"debug_hide_home_indicator": @NO,

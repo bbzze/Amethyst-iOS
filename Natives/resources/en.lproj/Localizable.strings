@@ -527,3 +527,25 @@
 "backup.space" = "Free up storage before exporting the entire game folder.";
 "backup.empty" = "The selected game folder is empty.";
 "pack.instance" = "The active instance changed. Switch back and retry the import.";
+
+"preference.title.jit_builtin" = "Built-in StikJIT";
+"preference.detail.jit_builtin" = "Enable JIT from inside Amethyst. Needs iOS 17.4+. LiveContainer users must turn on Helper Process Support.";
+"preference.title.jit_pairing_file" = "JIT pairing file";
+"preference.detail.jit_pairing_file" = "Add, change or remove the file. Needs iOS 17.4+. LiveContainer users must turn on Helper Process Support.";
+"jit.pairing.prompt.title" = "Pairing file";
+"jit.pairing.prompt.message" = "In order to self-enable JIT, Amethyst needs your pairing file.";
+"jit.pairing.choose" = "Choose pairing file";
+"jit.pairing.not_now" = "Not now";
+"jit.pairing.present" = "A pairing file is saved.";
+"jit.pairing.missing" = "No pairing file yet.";
+"jit.pairing.add" = "Add";
+"jit.pairing.change" = "Change";
+"jit.pairing.remove" = "Remove";
+"jit.pairing.confirm_remove" = "Remove the pairing file?";
+"jit.pairing.invalid" = "This is not a valid remote pairing file.";
+"jit.wait.message" = "Make sure LocalDevVPN is connected. The first launch after a restart needs internet.";
+"jit.error.task_allow" = "This installation cannot use JIT (get-task-allow is missing). Sideload with a development certificate.";
+"jit.error.no_pairing" = "The pairing file could not be read.";
+"jit.error.no_helper" = "The JIT helper is missing. Reinstall and keep app extensions.";
+"jit.error.no_script" = "The JIT script is missing from the app.";
+"jit.error.stopped" = "The JIT helper stopped before JIT was enabled.";

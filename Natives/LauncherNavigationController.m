@@ -4,6 +4,8 @@
 #import "ALTServerConnection.h"
 #import "CustomControlsViewController.h"
 #import "DownloadProgressViewController.h"
+#import "JITHelperLauncher.h"
+#import "JITPairing.h"
 #import "JavaGUIViewController.h"
 #import "LauncherMenuViewController.h"
 #import "LauncherNavigationController.h"
@@ -223,6 +225,19 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 }
 
 #pragma mark - Options
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        const char *install = getenv("AME_DETECTEDINST");
+        if (self.presentedViewController || !JITBuiltinActive() || JITPairingExists() ||
+            getPrefBool(@"debug.jit_pairing_prompted") || isJITEnabled(false) ||
+            !getEntitlementValue(@"get-task-allow") || getEntitlementValue(@"jb.pmap_cs.custom_trust") ||
+            (install && !strcmp(install, "TrollStore"))) return;
+        setPrefBool(@"debug.jit_pairing_prompted", YES);
+        JITPairingShowPrompt(self);
+    });
+}
+
 - (void)enterCustomControls {
     CustomControlsViewController *vc = [[CustomControlsViewController alloc] init];
     vc.modalPresentationStyle = UIModalPresentationOverFullScreen;
@@ -455,7 +470,7 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 - (void)invokeAfterJITEnabled:(void(^)(void))handler {
     localVersionList = remoteVersionList = nil;
     BOOL hasTrollStoreJIT = getEntitlementValue(@"jb.pmap_cs.custom_trust");
-    BOOL isLiveContainer = getenv("LC_HOME_PATH") != NULL;
+    BOOL useHelper = NO;
 
     if (isJITEnabled(false)) {
         [ALTServerManager.sharedManager stopDiscovering];
@@ -469,6 +484,14 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         NSLog(@"Debug option skipped waiting for JIT. Java might not work.");
         handler();
         return;
+    } else if (JITBuiltinActive()) {
+        if (!JITPairingExists()) {
+            [self fetchLocalVersionList];
+            [self fetchRemoteVersionList];
+            JITPairingShowPrompt(self);
+            return;
+        }
+        useHelper = YES;
     } else if (@available(iOS 17.4, *)) {
         NSString *scriptDataString = @"";
         if(DeviceHasJITFlags(JIT_FLAG_FORCE_MIRRORED | JIT_FLAG_HAS_TXM)) {
@@ -483,23 +506,42 @@ static void *ProgressObserverContext = &ProgressObserverContext;
 
     self.progressText.text = localize(@"launcher.wait_jit.title", nil);
 
+    NSString *message = localize(useHelper ? @"jit.wait.message" :
+        hasTrollStoreJIT ? @"launcher.wait_jit_trollstore.message" : @"launcher.wait_jit.message", nil);
     UIAlertController* alert = [UIAlertController alertControllerWithTitle:localize(@"launcher.wait_jit.title", nil)
-        message:hasTrollStoreJIT ? localize(@"launcher.wait_jit_trollstore.message", nil) : localize(@"launcher.wait_jit.message", nil)
-        preferredStyle:UIAlertControllerStyleAlert];
-/* TODO:
-    UIAlertAction *cancel = [UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:^{
-        
+        message:message preferredStyle:UIAlertControllerStyleAlert];
+    __block BOOL stopped = NO;
+    void (^stop)(void) = ^{
+        stopped = YES;
+        JITHelperStop();
+        self.progressText.text = nil;
+        [self fetchLocalVersionList];
+        [self fetchRemoteVersionList];
+    };
+    if (useHelper) {
+        [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+            stop();
+        }]];
+    }
+    [self presentViewController:alert animated:YES completion:^{
+        if (!useHelper || stopped) return;
+        JITHelperStart(^(NSString *error) {
+            if (stopped || isJITEnabled(false)) return;
+            stop();
+            [alert dismissViewControllerAnimated:YES completion:^{
+                showDialog(localize(@"Error", nil), error);
+            }];
+        });
     }];
-    [alert addAction:cancel];
-*/
-    [self presentViewController:alert animated:YES completion:nil];
 
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        while (!isJITEnabled(false)) {
+        while (!stopped && !isJITEnabled(false)) {
             // Perform check for every 200ms
             usleep(1000*200);
         }
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (stopped) return;
+            JITHelperSettle();
             [alert dismissViewControllerAnimated:YES completion:handler];
         });
     });

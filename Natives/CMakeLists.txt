@@ -163,6 +163,8 @@ add_executable(AngelAuraAmethyst
   GameSurfaceView.m
   JavaGUIViewController.m
   LauncherMenuViewController.m
+  JITHelperLauncher.m
+  JITPairing.m
   LauncherNavigationController.m
   LauncherNewsViewController.m
   LauncherPreferences.m
