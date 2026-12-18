@@ -2,6 +2,8 @@
 
 #import "DBNumberedSlider.h"
 #import "HostManagerBridge.h"
+#import "JITHelperLauncher.h"
+#import "JITPairing.h"
 #import "LauncherNavigationController.h"
 #import "LauncherMenuViewController.h"
 #import "LauncherPreferences.h"
@@ -416,6 +418,29 @@
         ], @[
             // Debug settings - only recommended for developer use
             @{@"icon": @"ladybug"},
+            @{@"key": @"jit_builtin",
+                @"hasDetail": @YES,
+                @"icon": @"bolt",
+                @"type": self.typeSwitch,
+                @"requestReload": @YES,
+                @"enableCondition": ^BOOL(){
+                    return whenNotInGame() && JITBuiltinSupported();
+                },
+                @"action": ^(BOOL enabled){
+                    if (enabled && !JITPairingExists()) JITPairingShowPrompt(self);
+                }
+            },
+            @{@"key": @"jit_pairing_file",
+                @"hasDetail": @YES,
+                @"icon": @"doc.badge.gearshape",
+                @"type": self.typeButton,
+                @"enableCondition": ^BOOL(){
+                    return whenNotInGame() && JITBuiltinSupported();
+                },
+                @"action": ^void(){
+                    [self editPairingFile];
+                }
+            },
             @{@"key": @"debug_always_attached_jit",
                 @"hasDetail": @YES,
                 @"icon": @"app.connected.to.app.below.fill",
@@ -492,6 +517,36 @@
         return nil;
     }
     return footer;
+}
+
+- (void)editPairingFile {
+    BOOL exists = JITPairingExists();
+    NSIndexPath *path = [NSIndexPath indexPathForRow:2 inSection:[self.prefSections indexOfObject:@"debug"]];
+    UIView *row = [self.tableView cellForRowAtIndexPath:path] ?: self.view;
+    UIAlertController *(^sheet)(NSString *) = ^(NSString *message) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:localize(@"preference.title.jit_pairing_file", nil)
+            message:localize(message, nil) preferredStyle:UIAlertControllerStyleActionSheet];
+        alert.popoverPresentationController.sourceView = row;
+        alert.popoverPresentationController.sourceRect = row.bounds;
+        [alert addAction:[UIAlertAction actionWithTitle:localize(@"Cancel", nil) style:UIAlertActionStyleCancel handler:nil]];
+        return alert;
+    };
+
+    UIAlertController *menu = sheet(exists ? @"jit.pairing.present" : @"jit.pairing.missing");
+    [menu addAction:[UIAlertAction actionWithTitle:localize(exists ? @"jit.pairing.change" : @"jit.pairing.add", nil)
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        JITPairingPick(self);
+    }]];
+    if (exists) {
+        [menu addAction:[UIAlertAction actionWithTitle:localize(@"jit.pairing.remove", nil) style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            UIAlertController *confirm = sheet(@"jit.pairing.confirm_remove");
+            [confirm addAction:[UIAlertAction actionWithTitle:localize(@"jit.pairing.remove", nil) style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+                JITPairingRemove();
+            }]];
+            [self presentViewController:confirm animated:YES completion:nil];
+        }]];
+    }
+    [self presentViewController:menu animated:YES completion:nil];
 }
 
 - (void)editCurseForgeKey {

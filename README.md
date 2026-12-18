@@ -16,6 +16,7 @@ Amethyst is a Minecraft: Java Edition launcher for Android, iOS, and iPadOS, bas
 
 This repository contains the code for our iOS and iPadOS port of Amethyst. Looking for [Android?](https://github.com/AngelAuraMC/Amethyst-Android)
 
+This fork is vibecoded. There are things that are not tested.
 ## Getting started with Amethyst
 The [Amethyst wiki](https://wiki.angelauramc.dev/wiki/getting_started/INSTALL.html#ios) has extensive documentation on how to install, set up, and play! For those who wish to install quickly, here's the basics:
 
@@ -36,7 +37,7 @@ However, we recommend one of the following devices on **iOS 14.0** and later:
 - iPad Pro (all models, except for 9.7-inch)
 
 Recommended devices provide a smoother and more enjoyable gameplay experience compared to other supported devices.
-- iOS 17.x and iOS 18.x is supported. However, a computer is required. For more information, please check out [the official wiki](https://wiki.angelauramc.dev/wiki/faq/ios/JIT.html#what-are-the-methods-to-enable-jit)
+- iOS 17.x and iOS 18.x is supported. However, a computer is required (except for iOS 27.x). For more information, please check out [the official wiki](https://wiki.angelauramc.dev/wiki/faq/ios/JIT.html#what-are-the-methods-to-enable-jit)
 
 ### Setting up to sideload
 Amethyst can be sideloaded in many ways. Our recommended solution is to install [TrollStore](https://github.com/opa334/TrollStore) if your iOS version supports it. Installing with TrollStore allows you to permanently sign the application, automatically enable JIT, and increase memory limits.
@@ -74,6 +75,15 @@ Amethyst makes use of **just-in-time compilation**, or JIT, to provide usable sp
 (*) AltServer running on the local network is required.
 (#) Only the first time.
 
+### Built-in StikJIT (iOS 17.4+)
+Amethyst can enable JIT by itself using [StikJIT](https://github.com/StikDebug/StikJIT). It is on by default on iOS 26+, and can be switched in Settings under UI Debugging settings.
+1. When sideloading, keep app extensions.
+2. Turn on Developer Mode.
+3. Make a remote pairing file ([guide](https://github.com/StikDebug/StikDebug-Guide/blob/main/pairing_file.md)) and add it in Amethyst.
+4. Connect to your preferred loopback VPN before launching.
+
+In LiveContainer (3.8.14 or newer), also turn on **Helper Process Support** in Amethyst's app settings.
+
 ## Contributors
 Amethyst is amazing, and surprisingly stable, and it wouldn't be this way without the commmunity that helped and contribute to the project! Some notable names:
 
@@ -83,7 +93,8 @@ Amethyst is amazing, and surprisingly stable, and it wouldn't be this way withou
 @Mathius-Boulay  
 @zhuowei  
 @jkcoxson   
-@Diatrus 
+@Diatrus    
+@Taylen27 - The developer of the fork this fork was based from
 
 ## Third party components and their licenses
 - [Caciocavallo](https://github.com/PojavLauncherTeam/caciocavallo): [GNU GPLv2 License](https://github.com/PojavLauncherTeam/caciocavallo/blob/master/LICENSE).
