@@ -16,7 +16,8 @@ Amethyst is a Minecraft: Java Edition launcher for Android, iOS, and iPadOS, bas
 
 This repository contains the code for our iOS and iPadOS port of Amethyst. Looking for [Android?](https://github.com/AngelAuraMC/Amethyst-Android)
 
-This fork is vibecoded. There are things that are not tested.
+This fork is vibecoded. There may be broken functionality due to terrible checking.
+
 ## Getting started with Amethyst
 The [Amethyst wiki](https://wiki.angelauramc.dev/wiki/getting_started/INSTALL.html#ios) has extensive documentation on how to install, set up, and play! For those who wish to install quickly, here's the basics:
 
@@ -37,32 +38,22 @@ However, we recommend one of the following devices on **iOS 14.0** and later:
 - iPad Pro (all models, except for 9.7-inch)
 
 Recommended devices provide a smoother and more enjoyable gameplay experience compared to other supported devices.
-- iOS 17.x and iOS 18.x is supported. However, a computer is required (except for iOS 27.x). For more information, please check out [the official wiki](https://wiki.angelauramc.dev/wiki/faq/ios/JIT.html#what-are-the-methods-to-enable-jit)
+- iOS 17.x to iOS 26.x is supported. However, a computer is required. For more information, please check out [the official wiki](https://wiki.angelauramc.dev/wiki/faq/ios/JIT.html#what-are-the-methods-to-enable-jit)
 
 ### Setting up to sideload
 Amethyst can be sideloaded in many ways. Our recommended solution is to install [TrollStore](https://github.com/opa334/TrollStore) if your iOS version supports it. Installing with TrollStore allows you to permanently sign the application, automatically enable JIT, and increase memory limits.
 
-If you cannot, [AltStore](https://altstore.io) and [SideStore](https://sidestore.io) are your next best options.
+If you cannot, [AltStore](https://altstore.io) and [SideStore](https://sidestore.io) are your next best options. For iOS 27 and newer, you may use [SideInstaller](https://sideinstaller.net) for a setup that does not require a computer.
+
 - Signing services that do not use your UDID (and use distribution certificates) are not supported, as Amethyst requires capabilities they do not allow. However, if you do managed to gain access to a Development certificate, due to it having the necessary entitlement (being com.apple.security.get-task-allow) to attach a debugger to the running process (enabling JIT), you may use a Development certificate.
   
 - Only install sideloading software and Amethyst from trusted sources. We are not responsible for any harm caused by using unofficial software.
 - Jailbreaks also benefit from permenant signing, autoJIT, and increased memory limits. However, we do not recommend them on devices intended for regular use.
 
 ### Installing Amethyst
-#### Release build (TrollStore)
-1. Download an IPA of Amethyst in [Releases](https://github.com/AngelAuraMC/Amethyst-iOS/releases).
-2. Open the package in TrollStore using the share menu.
 
-#### Release build (AltStore/SideStore trusted source)
-These builds will be available soon, stay tuned.
-
-#### Nightly builds
-*These builds can contain game-breaking bugs. Use with caution.*
-1. Download an IPA build of Amethyst in the [Actions tab](https://github.com/AngelAuraMC/Amethyst-iOS/actions).
+1. Download an IPA build of Amethyst in the [Releases tab](https://github.com/bbzze/Amethyst-iOS/releases).
 2. Open the downloaded IPA in your sideloading app to install.
-
-#### Nightly builds (AltStore/SideStore trusted sources)
-These builds will be available soon, stay tuned.
 
 ### Enabling JIT
 Amethyst makes use of **just-in-time compilation**, or JIT, to provide usable speeds for the end user. JIT is not supported on iOS without the application being debugged, so workarounds are required to enable it. You can use this chart to determine the best solution for you and your setup.
