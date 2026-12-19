@@ -543,7 +543,7 @@
 "jit.pairing.remove" = "Remove";
 "jit.pairing.confirm_remove" = "Remove the pairing file?";
 "jit.pairing.invalid" = "This is not a valid remote pairing file.";
-"jit.wait.message" = "Make sure your loopback VPN is connected. If not, connect to it and press "Play" again.";
+"jit.wait.message" = "Make sure your loopback VPN is connected. If not, connect to it and press Play again.";
 "jit.error.task_allow" = "This installation cannot use JIT (get-task-allow is missing). Sideload with a development certificate.";
 "jit.error.no_pairing" = "The pairing file could not be read.";
 "jit.error.no_helper" = "The JIT helper is missing. Reinstall and keep app extensions.";
