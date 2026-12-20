@@ -85,9 +85,11 @@ static int mcmetalOK(const char *theirs, const char *ours, char *missing, size_t
         if (p == MAP_FAILED) { ok = 0; continue; }
         m[k] = p; n[k] = st.st_size;
     }
-    // every _mc_ name in theirs has to be in ours too
-    for (size_t i = 1; ok && i + 4 < n[0]; i++) {
-        if (m[0][i - 1] || memcmp(m[0] + i, "_mc_", 4)) continue;
+    // every _mc_, _mco_, _mcl_... name in theirs has to be in ours too
+    for (size_t i = 1; ok && i + 5 < n[0]; i++) {
+        const char *s = m[0] + i;
+        if (s[-1] || memcmp(s, "_mc", 3)) continue;
+        if (s[3] != '_' && !(s[3] >= 'a' && s[3] <= 'z' && s[4] == '_')) continue;
         size_t len = strnlen(m[0] + i, n[0] - i);
         if (i + len >= n[0] || len > 250) { i += len; continue; }
         char key[256] = {0};

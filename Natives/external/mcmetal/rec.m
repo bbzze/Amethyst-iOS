@@ -1,3 +1,8 @@
+// The in-engine recorder (-Dmcopt.rec, mcopt.metal.rec.Recorder, mcopt/rec/rec.metal). Only called with the recorder on.
+// A ring of shared buffers, each a slot for one recorded frame: the render thread takes a free slot and encodes one compute
+// dispatch (downscale + yuv420p) into the frame's command buffer; the command buffer's completed handler marks the slot ready
+// and wakes the writer thread, which copies it out and frees it. The render thread never waits: with no free slot it skips
+// the frame (the writer repeats the previous one, so the video keeps real time).
 #import "mcmetal.h"
 #include <dispatch/dispatch.h>
 #include <stdatomic.h>

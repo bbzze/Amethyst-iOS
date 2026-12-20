@@ -412,7 +412,7 @@ dep_mcmetal:
 	cd $(SOURCEDIR)/Natives/external/mcmetal && xcrun --sdk iphoneos clang \
 		-fno-objc-arc -O2 -Wall -arch arm64 -isysroot "$(SDKPATH)" -miphoneos-version-min=18.0 \
 		-dynamiclib -install_name @rpath/libmcmetal.dylib \
-		-framework Foundation -framework Metal -framework QuartzCore -framework CoreVideo \
+		-framework Foundation -framework Metal -framework MetalFX -framework QuartzCore -framework CoreVideo \
 		-o $(WORKINGDIR)/libmcmetal.dylib \
 		mcmetal.m mclod.m lodseam.m lodmesh.c lodnoise.c rec.m mcown.m mccap.m || exit 1
 	echo '[Amethyst v$(VERSION)] dep_mcmetal - end'
