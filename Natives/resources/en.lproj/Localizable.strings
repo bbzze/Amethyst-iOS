@@ -494,6 +494,8 @@
 "content.modpack.error_open" = "Failed to open modpack package: %@";
 "content.modpack.error_index" = "Failed to parse modrinth.index.json: %@";
 "content.modpack.error_loader" = "This modpack uses a mod loader that isn't supported.";
+"pack.installer.message" = "Your modpack is saved. The mod loader installer will now run. When it finishes, restart the app and select your modpack profile.";
+"pack.installer.failed" = "Your modpack is saved, but %@ couldn't be downloaded. Install it with the Forge installer.";
 "content.modpack.error_overrides" = "Failed to extract overrides from modpack package: %@";
 "content.modpack.error_client_overrides" = "Failed to extract client-overrides from modpack package: %@";
 "content.modpack.error_not_mrpack" = "This file isn't a Modrinth modpack (.mrpack). It has no modrinth.index.json.";

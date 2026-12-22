@@ -34,7 +34,7 @@ static BOOL VersionToken(NSString *s) {
 @interface CurseForgePack ()
 @property CurseForgeAPI *api;
 @property MinecraftResourceDownloadTask *task;
-@property NSString *root, *stage, *failure, *loaderID, *loaderURL, *minecraft, *loaderTemp;
+@property NSString *root, *stage, *failure, *loaderID, *loaderURL, *minecraft, *loaderTemp, *installerURL;
 @property NSURLSession *session;
 @property PLProfiles *profiles;
 @property int64_t plannedBytes;
@@ -312,9 +312,10 @@ static int ParallelDownloads(void) {
         return self.loaderID.length && self.loaderURL.length;
     }
     if ([kind isEqual:@"forge"] || [kind isEqual:@"neoforge"]) {
+        NSDictionary *dep = [ModpackUtils infoForDependencies:@{@"minecraft":self.minecraft, kind:version}];
         NSString *versions = [self.root stringByAppendingPathComponent:@"versions"];
         for (NSString *candidate in [NSFileManager.defaultManager contentsOfDirectoryAtPath:versions error:nil]) {
-            if (![candidate isEqual:primary] && ![candidate isEqual:[NSString stringWithFormat:@"%@-%@", self.minecraft, primary]]) continue;
+            if (![candidate isEqual:dep[@"id"]] && ![candidate isEqual:primary] && ![candidate isEqual:[NSString stringWithFormat:@"%@-%@", self.minecraft, primary]]) continue;
             NSString *json = [NSString stringWithFormat:@"%@/%@/%@.json", versions, candidate, candidate];
             NSDictionary *profile = parseJSONFromFile(json);
             if ([profile isKindOfClass:NSDictionary.class] && [profile[@"id"] isEqual:candidate] && [profile[@"inheritsFrom"] isEqual:self.minecraft]) {
@@ -322,6 +323,10 @@ static int ParallelDownloads(void) {
                 return YES;
             }
         }
+        // Not installed yet, so install it after the pack is saved
+        self.loaderID = dep[@"id"];
+        self.installerURL = dep[@"installer"];
+        return YES;
     }
     return [self fail:[NSString stringWithFormat:localize(@"pack.loader", nil), primary, self.minecraft]];
 }
@@ -566,6 +571,8 @@ static int ParallelDownloads(void) {
         [fm removeItemAtPath:[destination stringByAppendingPathComponent:@".pack-install"] error:nil];
         NSLog(@"[CurseForge] Profile saved");
         self.profiles.profileDict = updated;
+        self.task.loaderVersionID = self.loaderID;
+        self.task.loaderInstallerURL = self.installerURL;
         [NSNotificationCenter.defaultCenter postNotificationName:PLProfilesDidChangeNotification object:self.profiles];
         saved = YES;
     });

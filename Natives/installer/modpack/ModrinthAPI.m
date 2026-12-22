@@ -307,6 +307,9 @@ static NSDictionary *MRProject(NSDictionary *item, NSString *projectID) {
     }
     // TODO: automation for Forge
 
+    downloader.loaderVersionID = depInfo[@"id"];
+    downloader.loaderInstallerURL = depInfo[@"installer"];
+
     // Create profile
     NSString *tmpIconPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"icon.png"];
     NSData *iconData = [NSData dataWithContentsOfFile:tmpIconPath];

@@ -41,6 +41,7 @@
     NSString *minecraftVersion = dependency[@"minecraft"];
     if (dependency[@"forge"]) {
         info[@"id"] = [NSString stringWithFormat:@"%@-forge-%@", minecraftVersion, dependency[@"forge"]];
+        info[@"installer"] = [NSString stringWithFormat:@"https://maven.minecraftforge.net/net/minecraftforge/forge/%1$@-%2$@/forge-%1$@-%2$@-installer.jar", minecraftVersion, dependency[@"forge"]];
     } else if (dependency[@"fabric-loader"]) {
         info[@"id"] = [NSString stringWithFormat:@"fabric-loader-%@-%@", dependency[@"fabric-loader"], minecraftVersion];
         info[@"json"] = [NSString stringWithFormat:FabricUtils.endpoints[@"Fabric"][@"json"], minecraftVersion, dependency[@"fabric-loader"]];
@@ -49,8 +50,11 @@
         info[@"json"] = [NSString stringWithFormat:FabricUtils.endpoints[@"Quilt"][@"json"], minecraftVersion, dependency[@"quilt-loader"]];
     } else if (dependency[@"neoforge"]) {
         // NeoForge for 1.20.1 still uses Forge-style names
-        NSString *format = [minecraftVersion isEqualToString:@"1.20.1"] ? @"1.20.1-forge-%@" : @"neoforge-%@";
-        info[@"id"] = [NSString stringWithFormat:format, dependency[@"neoforge"]];
+        BOOL old = [minecraftVersion isEqualToString:@"1.20.1"];
+        info[@"id"] = [NSString stringWithFormat:old ? @"1.20.1-forge-%@" : @"neoforge-%@", dependency[@"neoforge"]];
+        NSString *installer = old ? @"https://maven.neoforged.net/releases/net/neoforged/forge/1.20.1-%1$@/forge-1.20.1-%1$@-installer.jar"
+            : @"https://maven.neoforged.net/releases/net/neoforged/neoforge/%1$@/neoforge-%1$@-installer.jar";
+        info[@"installer"] = [NSString stringWithFormat:installer, dependency[@"neoforge"]];
     } else if (dependency.count == 1) {
         info[@"id"] = minecraftVersion;
     }
