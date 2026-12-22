@@ -47,6 +47,12 @@
     } else if (dependency[@"quilt-loader"]) {
         info[@"id"] = [NSString stringWithFormat:@"quilt-loader-%@-%@", dependency[@"quilt-loader"], minecraftVersion];
         info[@"json"] = [NSString stringWithFormat:FabricUtils.endpoints[@"Quilt"][@"json"], minecraftVersion, dependency[@"quilt-loader"]];
+    } else if (dependency[@"neoforge"]) {
+        // NeoForge for 1.20.1 still uses Forge-style names
+        NSString *format = [minecraftVersion isEqualToString:@"1.20.1"] ? @"1.20.1-forge-%@" : @"neoforge-%@";
+        info[@"id"] = [NSString stringWithFormat:format, dependency[@"neoforge"]];
+    } else if (dependency.count == 1) {
+        info[@"id"] = minecraftVersion;
     }
     return info;
 }
