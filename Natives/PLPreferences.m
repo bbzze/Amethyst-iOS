@@ -47,6 +47,8 @@
             @"gesture_hotbar": @YES,
             @"disable_haptics": @NO,
             @"slideable_hotbar": @NO,
+            @"keyboard_pan": @YES,
+            @"keyboard_pan_chat": @YES,
             @"press_duration": @(400),
             @"button_scale": @(100),
             @"mouse_scale": @(100),

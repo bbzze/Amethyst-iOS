@@ -279,6 +279,7 @@ static BOOL sMenuLockProven;
     [self.rootView addSubview:self.inputTextField];
 
     [self performSelector:@selector(initCategory_LogView)];
+    [self performSelector:@selector(initCategory_KeyboardPan)];
 
     // [self setPreferredFramesPerSecond:1000];
     [self updateJetsamControl];
