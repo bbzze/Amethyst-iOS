@@ -163,6 +163,7 @@
 - (void)loadControlFile:(NSString *)file {
     [self.ctrlView loadControlFile:file];
     for (ControlButton *button in self.ctrlView.subviews) {
+        if (![button isKindOfClass:ControlButton.class]) continue;
         [button addGestureRecognizer:[[UITapGestureRecognizer alloc]
             initWithTarget:self action:@selector(showControlPopover:)]];
         [button addGestureRecognizer:[[UIPanGestureRecognizer alloc]
