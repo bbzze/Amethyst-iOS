@@ -1,0 +1,108 @@
+name: Faster build
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Mac to build on
+        type: choice
+        options: [macos-26-intel, macos-latest]
+        default: macos-26-intel
+      trollstore:
+        description: Also build the TrollStore version
+        type: boolean
+        default: false
+  push:
+    paths: ['.github/workflows/faster-build.yml']
+
+jobs:
+  build:
+    name: Faster build
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@main
+
+      - name: Checkout submodules
+        env:
+          GIT_LFS_SKIP_SMUDGE: 1
+        run: |
+          git lfs install --skip-smudge
+          git submodule sync --recursive
+          git submodule update --init --recursive --depth 1 --jobs 8
+
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@master
+        with:
+          xcode-version: '26.5'
+
+      - name: Install tools
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: |
+          brew install make temurin@8
+          # A ready-made ldid avoids Homebrew compiling OpenSSL on Intel runners
+          case "$(uname -m)" in
+            arm64) sum=99b8c3052c188184e259b9c512f8ceb7c40ca89e44c99bb96b38c4bd635ff4df ;;
+            *) sum=d15baf446b7908b202210f3d852e8ba794c6fba4d7f83fe55f9db89b2a2ff9f6 ;;
+          esac
+          mkdir -p "$HOME/bin"
+          curl -fsSL -o "$HOME/bin/ldid" "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_$(uname -m)"
+          echo "$sum  $HOME/bin/ldid" | shasum -a 256 -c
+          chmod +x "$HOME/bin/ldid"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Get library versions
+        id: libs
+        run: echo "sha=$(git rev-parse HEAD:Natives/external/MobileGL)-$(git rev-parse HEAD:Natives/external/MobileGlues)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache MobileGL and MobileGlues
+        uses: actions/cache@v4
+        with:
+          path: prebuilt
+          key: libs-xcode26.5-${{ steps.libs.outputs.sha }}-${{ hashFiles('Makefile', 'Natives/patch_mobilegl.py', 'Natives/ame_overrides.cmake') }}
+
+      - name: Build
+        run: |
+          export PATH=/opt/homebrew/bin:$PATH
+          export SLIMMED=1
+          gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=2
+          if [ "${{ inputs.trollstore }}" == "true" ]; then
+            gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=2 TROLLSTORE_JIT_ENT=1
+          fi
+
+      - name: Upload regular ipa
+        uses: actions/upload-artifact@main
+        with:
+          name: org.angelauramc.amethyst-ios.ipa
+          path: artifacts/org.angelauramc.amethyst-*-ios.ipa
+          archive: false
+
+      - name: Upload regular tipa
+        if: inputs.trollstore
+        uses: actions/upload-artifact@main
+        with:
+          name: org.angelauramc.amethyst-ios-trollstore.tipa
+          path: artifacts/org.angelauramc.amethyst-*-ios-trollstore.tipa
+          archive: false
+
+      - name: Upload slimmed ipa
+        uses: actions/upload-artifact@main
+        with:
+          name: org.angelauramc.amethyst.slimmed-ios.ipa
+          path: artifacts/org.angelauramc.amethyst.slimmed-*-ios.ipa
+          archive: false
+
+      - name: Upload slimmed tipa
+        if: inputs.trollstore
+        uses: actions/upload-artifact@main
+        with:
+          name: org.angelauramc.amethyst.slimmed-ios-trollstore.tipa
+          path: artifacts/org.angelauramc.amethyst.slimmed-*-ios-trollstore.tipa
+          archive: false
+
+      - name: Upload PojavLauncher.dSYM
+        uses: actions/upload-artifact@main
+        with:
+          name: AngelAuraAmethyst.dSYM
+          path: artifacts/AngelAuraAmethyst.dSYM
