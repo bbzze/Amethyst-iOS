@@ -7,6 +7,8 @@ $(VERBOSE).SILENT:
 SOURCEDIR   := $(shell printf "%q\n" "$(shell pwd)")
 OUTPUTDIR   := $(SOURCEDIR)/artifacts
 WORKINGDIR  := $(SOURCEDIR)/Natives/build
+# Finished libraries are reused from here if present
+PREBUILT    := $(SOURCEDIR)/prebuilt
 DETECTPLAT  := $(shell uname -s)
 DETECTARCH  := $(shell uname -m)
 VERSION     := 1.4.1
@@ -344,6 +346,10 @@ endif
 
 dep_mg:
 	echo '[Amethyst v$(VERSION)] dep_mg - start'
+ifneq ($(wildcard $(PREBUILT)/libmobileglues.dylib),)
+	mkdir -p $(WORKINGDIR)
+	cp $(PREBUILT)/libmobileglues.dylib $(WORKINGDIR)/
+else
 	mkdir -p $(WORKINGDIR)/mobileglues
 	cd $(WORKINGDIR)/mobileglues && cmake \
 		-DMACOS="1" \
@@ -359,10 +365,17 @@ dep_mg:
 
 	cmake --build $(WORKINGDIR)/mobileglues --config RelWithDebInfo -j$(JOBS) --target mobileglues
 	cp $(WORKINGDIR)/mobileglues/libmobileglues.dylib $(WORKINGDIR)/libmobileglues.dylib
+	mkdir -p $(PREBUILT)
+	cp $(WORKINGDIR)/libmobileglues.dylib $(PREBUILT)/
+endif
 	echo '[Amethyst v$(VERSION)] dep_mg - end'
 
 dep_mobilegl:
 	echo '[Amethyst v$(VERSION)] dep_mobilegl - start'
+ifneq ($(wildcard $(PREBUILT)/libMobileGL.dylib),)
+	mkdir -p $(WORKINGDIR)
+	cp $(PREBUILT)/libMobileGL.dylib $(WORKINGDIR)/
+else
 	if [ ! -d "$(MOBILEGL_SOURCE_DIR)" ]; then \
 		echo 'MobileGL source directory not found: $(MOBILEGL_SOURCE_DIR)'; \
 		exit 1; \
@@ -403,6 +416,9 @@ dep_mobilegl:
 	fi
 	install_name_tool -add_rpath @loader_path $(WORKINGDIR)/mobilegl/libMobileGL.dylib
 	cp $(WORKINGDIR)/mobilegl/libMobileGL.dylib $(WORKINGDIR)/libMobileGL.dylib
+	mkdir -p $(PREBUILT)
+	cp $(WORKINGDIR)/libMobileGL.dylib $(PREBUILT)/
+endif
 	echo '[Amethyst v$(VERSION)] dep_mobilegl - end'
 
 # mcopt's metal lib for ios, main_hook.m swaps it in
