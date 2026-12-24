@@ -1,3 +1,4 @@
+#import <GameController/GameController.h>
 #import "TrackedTextField.h"
 #import "ios_uikit_bridge.h"
 #import "utils.h"
@@ -106,6 +107,16 @@ extern bool isUseStackQueueCall;
 
 // Old name: insertText
 - (NSRange)insertFilteredText:(NSString *)text {
+    // The game wants Tab as a key press, not as a typed character
+    if ([text isEqualToString:@"\t"]) {
+        // A hardware Tab already sends its own key press
+        if (![GCKeyboard.coalescedKeyboard.keyboardInput buttonForKeyCode:GCKeyCodeTab].isPressed) {
+            self.sendKey(GLFW_KEY_TAB, 0, 1, 0);
+            self.sendKey(GLFW_KEY_TAB, 0, 0, 0);
+        }
+        return NSMakeRange(self.lastTextPos, 0);
+    }
+
     int cursorPos = [super offsetFromPosition:self.beginningOfDocument toPosition:self.selectedTextRange.start];
 
     int off = self.lastTextPos - cursorPos;
