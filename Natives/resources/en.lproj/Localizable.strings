@@ -488,6 +488,7 @@
 "mods.installed.remove" = "Remove mod";
 "mods.installed.remove_confirm" = "Remove %@ from this profile? Mods that depend on it may stop working.";
 "mods.installed.profile_required" = "Select a profile with a Minecraft version and mod loader to resolve dependencies.";
+"mods.installed.unlisted" = "This mod file isn't listed for your Minecraft version and mod loader. No mod files were changed.";
 "mods.installed.unresolved" = "A required dependency could not be resolved for this profile. No mod files were changed.";
 "mods.installed.conflict" = "The required versions conflict with other enabled mods. No mod files were changed.";
 "mods.installed.enable_file" = "Enable";
