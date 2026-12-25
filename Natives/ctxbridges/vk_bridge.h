@@ -15,6 +15,7 @@ static inline void ame_vk_drawable_extent(double width, double height, double sc
 
 // the game asked for no GL context (GLFW_NO_API), true from then on
 bool AMVulkanNativeActive(void);
+void AMSyncGeometry(void);
 
 // layer handed to the game as its GLFW window, marks the session as Vulkan
 void *AMVulkanSurfaceLayer(void);
