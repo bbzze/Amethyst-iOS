@@ -1,140 +1,108 @@
-name: Development build
+name: Faster build
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Mac to build on (use intel for lower queue times)
+        type: choice
+        options: [macos-26-intel, macos-latest]
+        default: macos-26-intel
+      trollstore:
+        description: Also build the TrollStore version?
+        type: boolean
+        default: false
+  push:
+    paths: ['.github/workflows/faster-build.yml']
 
 jobs:
   build:
-    name: Development build
-    strategy:
-      matrix:
-        include:
-          - platform: 2
-            platform_name: ios
-    
-    runs-on: macos-latest
+    name: Faster build
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     steps:
-      - name: Remove work folders
-        run: |
-          echo "before"
-          ls -lah ./
-          rm -rf ./* || true
-          rm -rf ./.??* || true
-          echo "after"
-          ls -lah ./
-          
       - name: Checkout repository
         uses: actions/checkout@main
 
-      - name: Checkout repository submodules
+      - name: Checkout submodules
         env:
           GIT_LFS_SKIP_SMUDGE: 1
         run: |
           git lfs install --skip-smudge
-          git config --global filter.lfs.smudge "git-lfs smudge --skip -- %f"
-          git config --global filter.lfs.process "git-lfs filter-process --skip"
-
           git submodule sync --recursive
-          git submodule update --init --recursive
+          git submodule update --init --recursive --depth 1 --jobs 8
 
-      - name: Setup Xcode Version
+      - name: Setup Xcode
         uses: maxim-lobanov/setup-xcode@master
         with:
           xcode-version: '26.5'
 
-      - name: Install Dependencies
-        run: brew install make ldid temurin@8
-
-      - name: Get gl4es latest commit hash
-        id: gl4es-sha
-        run: echo "::set-output name=sha::$(echo $(git ls-remote https://github.com/PojavLauncherTeam/gl4es-114-extra refs/heads/master | grep -io '^\S*'))"
-        shell: bash
-
-      - name: Cache gl4es
-        uses: actions/cache@main
-        if: false # use gl4es 1.1.5
-        id: gl4es-cache
-        with:
-          path: gl4es/libs
-          key: gl4es-holy-ios-shared-2-${{ steps.gl4es-sha.outputs.sha }}
-
-      - name: Get gl4es
-        if: false && steps.gl4es-cache.outputs.cache-hit != 'true'
-        uses: actions/checkout@main
-        with:
-          repository: 'PojavLauncherTeam/gl4es-114-extra'
-          path: 'gl4es'
-
-      - name: Build gl4es
-        if: false && steps.gl4es-cache.outputs.cache-hit != 'true'
-        continue-on-error: true
+      - name: Install tools
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
         run: |
-          cd gl4es
-          git config user.email "github-actions@users.noreply.github.com"
-          git config user.name "github-actions"
-          export PATH=/opt/procursus/bin:$PATH
-          wget https://github.com/leetal/ios-cmake/raw/master/ios.toolchain.cmake
-          cmake -B build -DCMAKE_TOOLCHAIN_FILE=ios.toolchain.cmake -DDEFAULT_ES=2 \
-            -DNOX11=ON -DNOEGL=OFF -DSTATICLIB=OFF -DPLATFORM=OS64 \
-            -DCMAKE_C_FLAGS=-Wno-error=implicit-function-declaration
-          cmake --build build --config RelWithDebInfo --target GL
-          cp -R lib/libGL.dylib ../Natives/resources/Frameworks/libgl4es_114.dylib
-          
-      - name: Push gl4es
-        if: false && github.event != 'pull_request' && github.ref_name == 'main' && steps.gl4es-cache.outputs.cache-hit != 'true'
-        continue-on-error: true
-        run: |
-          git add Natives/resources/Frameworks/libgl4es_114.dylib
-          git commit -am "CI: Update gl4es"
-          git push
+          brew install make temurin@8
+          # A ready-made ldid avoids Homebrew compiling OpenSSL on Intel runners
+          case "$(uname -m)" in
+            arm64) sum=99b8c3052c188184e259b9c512f8ceb7c40ca89e44c99bb96b38c4bd635ff4df ;;
+            *) sum=d15baf446b7908b202210f3d852e8ba794c6fba4d7f83fe55f9db89b2a2ff9f6 ;;
+          esac
+          mkdir -p "$HOME/bin"
+          curl -fsSL -o "$HOME/bin/ldid" "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_$(uname -m)"
+          echo "$sum  $HOME/bin/ldid" | shasum -a 256 -c
+          chmod +x "$HOME/bin/ldid"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
 
-      - name: Build for ${{ matrix.platform_name }}
+      - name: Get library versions
+        id: libs
+        run: echo "sha=$(git rev-parse HEAD:Natives/external/MobileGL)-$(git rev-parse HEAD:Natives/external/MobileGlues)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache MobileGL and MobileGlues
+        uses: actions/cache@v4
+        with:
+          path: prebuilt
+          key: libs-xcode26.5-${{ steps.libs.outputs.sha }}-${{ hashFiles('Makefile', 'Natives/patch_mobilegl.py', 'Natives/ame_overrides.cmake') }}
+
+      - name: Build
         run: |
           export PATH=/opt/homebrew/bin:$PATH
           export SLIMMED=1
-          if [ "${{ matrix.platform_name }}" == "ios" ]; then
-            # Build ipa and tipa for iOS
-            gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=${{ matrix.platform }}
-            gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=${{ matrix.platform }} TROLLSTORE_JIT_ENT=1
-          elif [ "${{ matrix.platform_name }}" == "tvos" ]; then
-            # Build tipa only for tvOS
-            gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=${{ matrix.platform }} TROLLSTORE_JIT_ENT=1
-          else
-            # Build ipa only for everything else
-            gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=${{ matrix.platform }}
+          gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=2
+          if [ "${{ inputs.trollstore }}" == "true" ]; then
+            gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=2 TROLLSTORE_JIT_ENT=1
           fi
 
       - name: Upload regular ipa
         uses: actions/upload-artifact@main
         with:
-          name: org.angelauramc.amethyst-${{ matrix.platform_name }}.ipa
-          path: artifacts/org.angelauramc.amethyst-*-${{ matrix.platform_name }}.ipa
+          name: org.angelauramc.amethyst-ios.ipa
+          path: artifacts/org.angelauramc.amethyst-*-ios.ipa
           archive: false
 
       - name: Upload regular tipa
+        if: inputs.trollstore
         uses: actions/upload-artifact@main
         with:
-          name: org.angelauramc.amethyst-${{ matrix.platform_name }}-trollstore.tipa
-          path: artifacts/org.angelauramc.amethyst-*-${{ matrix.platform_name }}-trollstore.tipa
+          name: org.angelauramc.amethyst-ios-trollstore.tipa
+          path: artifacts/org.angelauramc.amethyst-*-ios-trollstore.tipa
           archive: false
 
       - name: Upload slimmed ipa
         uses: actions/upload-artifact@main
         with:
-          name: org.angelauramc.amethyst.slimmed-${{ matrix.platform_name }}.ipa
-          path: artifacts/org.angelauramc.amethyst.slimmed-*-${{ matrix.platform_name }}.ipa
+          name: org.angelauramc.amethyst.slimmed-ios.ipa
+          path: artifacts/org.angelauramc.amethyst.slimmed-*-ios.ipa
           archive: false
 
       - name: Upload slimmed tipa
+        if: inputs.trollstore
         uses: actions/upload-artifact@main
         with:
-          name: org.angelauramc.amethyst.slimmed-${{ matrix.platform_name }}-trollstore.tipa
-          path: artifacts/org.angelauramc.amethyst.slimmed-*-${{ matrix.platform_name }}-trollstore.tipa
+          name: org.angelauramc.amethyst.slimmed-ios-trollstore.tipa
+          path: artifacts/org.angelauramc.amethyst.slimmed-*-ios-trollstore.tipa
           archive: false
 
       - name: Upload PojavLauncher.dSYM
         uses: actions/upload-artifact@main
-        if: matrix.platform_name == 'ios'
         with:
           name: AngelAuraAmethyst.dSYM
           path: artifacts/AngelAuraAmethyst.dSYM
