@@ -299,7 +299,19 @@ void ensureGLFWBridge() {
         return;
     }
     jobject keyDownBufferJ = (*env)->GetStaticObjectField(env, vmGlfwClass, field_keyDownBuffer);
-    keyDownBuffer = (*env)->GetDirectBufferAddress(env, keyDownBufferJ);
+    if (keyDownBuffer == NULL) keyDownBuffer = (*env)->GetDirectBufferAddress(env, keyDownBufferJ);
+}
+
+static BOOL logControls(void) {
+    const char *value = getenv("AMETHYST_LOG_CONTROLS");
+    return value && !strcmp(value, "1");
+}
+
+// the game's own GLFW class hands us the buffer it reads keys from
+JNIEXPORT void JNICALL Java_org_lwjgl_glfw_GLFW_nglfwSetKeyBuffer(JNIEnv* env, jclass clazz, jobject buffer) {
+    void *address = (*env)->GetDirectBufferAddress(env, buffer);
+    if (logControls() && keyDownBuffer && keyDownBuffer != address) NSLog(@"[Keys] replaced the wrong key buffer");
+    keyDownBuffer = address;
 }
 
 jint JNI_OnLoad(JavaVM* vm, void* reserved) {
@@ -701,6 +713,7 @@ void CallbackBridge_nativeSendKey(int key, int scancode, int action, int mods) {
     if (GLFW_invoke_Key && isInputReady) {
         if (keyDownBuffer == NULL) ensureGLFWBridge();
         if (keyDownBuffer != NULL) keyDownBuffer[MAX(0, key-31)]=(jbyte)action;
+        if (key == GLFW_KEY_LEFT_SHIFT && logControls()) NSLog(@"[Keys] Shift action=%d stored=%d", action, keyDownBuffer != NULL);
 
         if (isUseStackQueueCall) {
             sendData(EVENT_TYPE_KEY, key, scancode, action, mods);

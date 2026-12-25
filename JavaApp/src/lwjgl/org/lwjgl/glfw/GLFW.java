@@ -585,6 +585,9 @@ public class GLFW
     private static native long nglfwSetWindowSizeCallback(long window, long ptr);
     // private static native void nglfwSetInputReady();
     private static native void nglfwSetShowingWindow(long window);
+    private static native void nglfwSetKeyBuffer(ByteBuffer buffer);
+    private static boolean loggedShift;
+    private static final boolean LOG_CONTROLS = "1".equals(System.getenv("AMETHYST_LOG_CONTROLS"));
 
     /*
      private static void priGlfwSetError(int error) {
@@ -1182,6 +1185,7 @@ public class GLFW
 
         mGLFWWindowMap.put(ptr, win);
         mainContext = ptr;
+        nglfwSetKeyBuffer(keyDownBuffer);
         return ptr;
         //Return our context
     }
@@ -1312,7 +1316,12 @@ public class GLFW
         if (key == GLFW_KEY_LAST) {
             return GLFW_KEY_LAST;
         }
-        return keyDownBuffer.get(Math.max(0, key-31));
+        int state = keyDownBuffer.get(Math.max(0, key-31));
+        if (LOG_CONTROLS && key == GLFW_KEY_LEFT_SHIFT && state == 1 && !loggedShift) {
+            loggedShift = true;
+            System.out.println("[Keys] game saw Shift held");
+        }
+        return state;
     }
 
     public static int glfwGetMouseButton(@NativeType("GLFWwindow *") long window, int button) {
