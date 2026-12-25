@@ -403,6 +403,12 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         if (!progress.finished || !self.task.progress.finished) return;
         [self.task.progress removeObserver:self forKeyPath:@"fractionCompleted" context:ProgressObserverContext];
         NSString *report = self.task.skippedPackReport;
+        NSString *loaderID = self.task.loaderVersionID;
+        NSString *installerURL = self.task.loaderInstallerURL;
+        if (loaderID && [NSFileManager.defaultManager fileExistsAtPath:
+                [NSString stringWithFormat:@"%1$s/versions/%2$@/%2$@.json", getenv("GAME_DIR"), loaderID]]) {
+            installerURL = nil;
+        }
         [self.progressVC dismissModalViewControllerAnimated:NO];
         self.progressVC = nil;
 
@@ -417,20 +423,49 @@ static void *ProgressObserverContext = &ProgressObserverContext;
         }
         self.task = nil;
         [self setInteractionEnabled:YES forDownloading:YES];
+        if (installerURL && !report.length) [self installLoader:loaderID fromURL:installerURL];
         if (report.length) NSLog(@"[CurseForge] Showing the skipped files report");
         if (report.length) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             UIAlertController *alert = [UIAlertController alertControllerWithTitle:localize(@"pack.skipped.title", nil)
                 message:report preferredStyle:UIAlertControllerStyleAlert];
             [alert addAction:[UIAlertAction actionWithTitle:localize(@"Copy", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
                 UIPasteboard.generalPasteboard.string = report;
+                if (installerURL) [self installLoader:loaderID fromURL:installerURL];
             }]];
-            [alert addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleCancel handler:nil]];
+            [alert addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+                if (installerURL) [self installLoader:loaderID fromURL:installerURL];
+            }]];
             UIViewController *presenter = self;
             while (presenter.presentedViewController && !presenter.presentedViewController.isBeingDismissed)
                 presenter = presenter.presentedViewController;
             [presenter presentViewController:alert animated:YES completion:nil];
         });
     });
+}
+
+- (void)installLoader:(NSString *)loaderID fromURL:(NSString *)url {
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"tmp.jar"];
+    [self setInteractionEnabled:NO forDownloading:NO];
+    [[NSURLSession.sharedSession downloadTaskWithURL:[NSURL URLWithString:url] completionHandler:^(NSURL *location, NSURLResponse *response, NSError *error) {
+        BOOL ok = location && [(NSHTTPURLResponse *)response statusCode] == 200;
+        if (ok) {
+            [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+            ok = [NSFileManager.defaultManager moveItemAtPath:location.path toPath:path error:nil];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self setInteractionEnabled:YES forDownloading:NO];
+            if (!ok) {
+                showDialog(localize(@"Error", nil), [NSString stringWithFormat:localize(@"pack.installer.failed", nil), loaderID]);
+                return;
+            }
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:loaderID
+                message:localize(@"pack.installer.message", nil) preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:localize(@"OK", nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                [self enterModInstallerWithPath:path hitEnterAfterWindowShown:YES];
+            }]];
+            [self presentViewController:alert animated:YES completion:nil];
+        });
+    }] resume];
 }
 
 - (void)receiveNotification:(NSNotification *)notification {

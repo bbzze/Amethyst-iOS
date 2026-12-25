@@ -318,6 +318,8 @@ static void IMApplyStatus(NSMutableDictionary *row, NSDictionary *status) {
     if (detailIDs.count) [[ModrinthAPI new] versionsForIDs:detailIDs];
     if (curseForgeDetailIDs.count && CurseForgeAPI.isConfigured) [[CurseForgeAPI new] versionsForFileIDs:curseForgeDetailIDs];
     NSMutableDictionary *selected = [NSMutableDictionary new], *providers = [NSMutableDictionary new], *explicit = [NSMutableDictionary new], *pins = [NSMutableDictionary new], *disabled = [NSMutableDictionary new];
+    // Installed mods that aren't listed for this profile are kept as they are, since many still work
+    NSMutableSet *unlisted = [NSMutableSet new];
     for (NSDictionary *entry in entries) {
         NSString *project = IMString(entry[@"version"][@"project_id"]), *provider = entry[@"provider"];
         if (!project.length || ![entry[@"enabled"] boolValue]) continue;
@@ -325,12 +327,15 @@ static void IMApplyStatus(NSMutableDictionary *row, NSDictionary *status) {
         if (selected[key] && ![selected[key][@"id"] isEqual:entry[@"version"][@"id"]]) { if (error) *error = IMError(@"mods.installed.conflict", nameFor(provider, project)); return nil; }
         NSDictionary *version = entry[@"version"];
         if (!version[@"dependencies"]) { ModpackAPI *api = IMAPI(provider); version = [api versionForID:version[@"id"] projectID:project]; if (!version) { if (error) *error = api.lastError ?: IMError(@"mods.installed.unresolved", nameFor(provider, project)); return nil; } }
-        if (![ModrinthSearchFilters versions:@[version] matchingFilters:filters].count) { if (error) *error = IMError(@"mods.installed.unresolved", nameFor(provider, project)); return nil; }
+        if (![ModrinthSearchFilters versions:@[version] matchingFilters:filters].count && version[@"id"]) {
+            ModManagerLog(@"Keeping %@: not listed for this Minecraft version and loader", nameFor(provider, project));
+            [unlisted addObject:version[@"id"]];
+        }
         selected[key] = version; providers[key] = provider;
     }
     for (NSDictionary *request in requested) {
         NSDictionary *version = request[@"version"]; NSString *provider = request[@"provider"] ?: @"modrinth", *project = IMString(version[@"project_id"]);
-        if (!project.length || ![ModrinthSearchFilters versions:@[version] matchingFilters:filters].count) { if (error) *error = IMError(@"mods.installed.unresolved", nameFor(provider, project)); return nil; }
+        if (!project.length || ![ModrinthSearchFilters versions:@[version] matchingFilters:filters].count) { if (error) *error = IMError(@"mods.installed.unlisted", nameFor(provider, project)); return nil; }
         NSString *key = IMID(provider, project); selected[key] = version; explicit[key] = version[@"id"]; providers[key] = provider; disabled[key] = request[@"disabled"] ?: @NO;
         ModManagerLog(@"Requested: %@ %@ (%@)", nameFor(provider, project), IMVersionLabel(version), provider);
     }
@@ -350,7 +355,7 @@ static void IMApplyStatus(NSMutableDictionary *row, NSDictionary *status) {
         if (++steps > 512 || selected.count > 128) { if (error) *error = IMError(@"mods.installed.conflict", nil); return nil; }
         NSString *key = queue.firstObject; [queue removeObjectAtIndex:0];
         NSDictionary *version = selected[key]; NSString *provider = providers[key];
-        if ([disabled[key] boolValue]) continue;
+        if ([disabled[key] boolValue] || [unlisted containsObject:version[@"id"]]) continue;
         NSString *visit = [key stringByAppendingFormat:@":%@", version[@"id"]];
         if ([visited containsObject:visit]) continue; [visited addObject:visit];
         for (id dep in [version[@"dependencies"] isKindOfClass:NSArray.class] ? version[@"dependencies"] : @[]) {
@@ -364,7 +369,7 @@ static void IMApplyStatus(NSMutableDictionary *row, NSDictionary *status) {
                 // Never downgrade: a pinned dependency version is treated as a minimum. If a newer version of the
                 // same project is already chosen or installed (enabled or not), keep it instead of the older pin.
                 NSDictionary *current = selected[depKey] ?: IMInstalledVersion(entries, provider, project);
-                if (current && ![current[@"id"] isEqual:candidate[@"id"]] && IMVersionNewer(current, candidate) && [ModrinthSearchFilters versions:@[current] matchingFilters:filters].count) {
+                if (current && ![current[@"id"] isEqual:candidate[@"id"]] && IMVersionNewer(current, candidate) && ([unlisted containsObject:current[@"id"]] || [ModrinthSearchFilters versions:@[current] matchingFilters:filters].count)) {
                     ModManagerLog(@"Not downgrading %@: keeping %@ because %@ asks for older %@", nameFor(provider, project), IMVersionLabel(current), nameFor(provider, IMString(version[@"project_id"])), IMVersionLabel(candidate));
                     candidate = current; pin = @"";
                 }
@@ -380,11 +385,13 @@ static void IMApplyStatus(NSMutableDictionary *row, NSDictionary *status) {
                     for (NSDictionary *value in versions) if (![value[@"downloadUnavailable"] boolValue] && [ModrinthModInstallation jarFileForVersion:value]) { candidate = value; break; }
                 }
             }
+            // No listed version exists, so rely on the one that's already installed
+            if (!candidate && [unlisted containsObject:selected[depKey][@"id"]]) candidate = selected[depKey];
             if (!candidate && IMNeverSupportsLoader(api, project, IMString(filters[@"loader"]))) {
                 ModManagerLog(@"Skipping dependency %@: %@ lists it as required, but it has no %@ version at all, so it can't apply to this profile", nameFor(provider, project), nameFor(provider, IMString(version[@"project_id"])), filters[@"loader"]);
                 continue;
             }
-            if (!candidate || ![candidate[@"project_id"] isEqual:project] || ![ModrinthSearchFilters versions:@[candidate] matchingFilters:filters].count) { if (error) *error = api.lastError ?: IMError(@"mods.installed.unresolved", nameFor(provider, project)); return nil; }
+            if (!candidate || ![candidate[@"project_id"] isEqual:project] || (![unlisted containsObject:candidate[@"id"]] && ![ModrinthSearchFilters versions:@[candidate] matchingFilters:filters].count)) { if (error) *error = api.lastError ?: IMError(@"mods.installed.unresolved", nameFor(provider, project)); return nil; }
             if (pins[depKey] && ![pins[depKey] isEqual:candidate[@"id"]]) { if (error) *error = IMError(@"mods.installed.conflict", nameFor(provider, project)); return nil; }
             if (!selected[depKey] || ![selected[depKey][@"id"] isEqual:candidate[@"id"]]) { selected[depKey] = candidate; providers[depKey] = provider; [queue addObject:depKey]; }
             // Required dependencies are enabled, including previously disabled files.

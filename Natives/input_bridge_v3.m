@@ -522,6 +522,11 @@ JNIEXPORT jstring JNICALL Java_org_lwjgl_glfw_CallbackBridge_nativeClipboard(JNI
 
 JNIEXPORT void JNICALL Java_org_lwjgl_glfw_CallbackBridge_nativeSetGrabbing(JNIEnv* env, jclass clazz, jboolean grabbing, jfloat xset, jfloat yset) {
     isGrabbing = grabbing;
+    if (grabbing) {
+        // Menus open with the cursor in the middle
+        menuCursorY = 0.5;
+        lastGameKey = 0;
+    }
     
     if (grabbing) {
         [MinecraftOptionUtils.sharedInstance updateMCGuiScale];
@@ -605,7 +610,11 @@ JNIEXPORT void JNICALL Java_org_lwjgl_glfw_CallbackBridge_nativeSendCursorEnter(
     }
 }
 */
+CGFloat menuCursorY = 0.5;
+int lastGameKey;
+
 void CallbackBridge_nativeSendCursorPos(char event, CGFloat x, CGFloat y) {
+    if (!isGrabbing && windowHeight > 0) menuCursorY = y / windowHeight;
     if (AmethystSDL3InputActive()) {
         if (!isGrabbing && windowWidth > 0 && windowHeight > 0) {
             // absolute position: send it as a 0..1 fraction of the game window, java scales it to
@@ -681,6 +690,7 @@ char getKeyModifiers(int key, int action) {
 void CallbackBridge_nativeSendKey(int key, int scancode, int action, int mods) {
     // always update the tracked modifiers, mouse clicks read them (shift-click)
     char trackedMods = getKeyModifiers(key, action);
+    if (isGrabbing && action == 1) lastGameKey = key;
     if (mods == 0) {
         mods = trackedMods;
     }

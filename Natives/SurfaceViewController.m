@@ -279,6 +279,7 @@ static BOOL sMenuLockProven;
     [self.rootView addSubview:self.inputTextField];
 
     [self performSelector:@selector(initCategory_LogView)];
+    [self performSelector:@selector(initCategory_KeyboardPan)];
 
     // [self setPreferredFramesPerSecond:1000];
     [self updateJetsamControl];
@@ -440,6 +441,8 @@ static BOOL sMenuLockProven;
 
 - (void)updateControlHiddenState:(BOOL)hide {
     for (UIView *view in self.ctrlView.subviews) {
+        // UIKit can add its own views here
+        if (![view isKindOfClass:ControlButton.class]) continue;
         ControlButton *button = (ControlButton *)view;
         if (!button.canBeHidden) continue;
         BOOL hidden = hide || !(
@@ -499,6 +502,7 @@ static BOOL sMenuLockProven;
 
     ControlButton *menuButton;
     for (ControlButton *button in self.ctrlView.subviews) {
+        if (![button isKindOfClass:ControlButton.class]) continue;
         BOOL isSwipeable = [button.properties[@"isSwipeable"] boolValue];
 
         button.canBeHidden = YES;
@@ -552,7 +556,9 @@ static BOOL sMenuLockProven;
 
         // Update custom controls button position
         self.ctrlView.frame = getSafeArea(self.view.frame);
-        [self.ctrlView.subviews makeObjectsPerformSelector:@selector(update)];
+        for (ControlButton *button in self.ctrlView.subviews) {
+            if ([button isKindOfClass:ControlButton.class]) [button update];
+        }
 
         // Update game resolution
         [self updateSavedResolution];

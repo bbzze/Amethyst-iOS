@@ -20,4 +20,5 @@
 - (void)downloadModpackFromAPI:(ModpackAPI *)api detail:(NSDictionary *)modDetail atIndex:(NSUInteger)selectedVersion;
 - (void)installModpackFromFile:(NSString *)packagePath;
 
+@property NSString *loaderVersionID, *loaderInstallerURL;
 @end

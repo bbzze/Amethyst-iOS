@@ -80,6 +80,26 @@ static UIWindow *AMFindSDLWindow(void) {
     return nil;
 }
 
+// SDL pans for the keyboard by moving only its own view, which leaves touches and the
+// cursor behind. Move that shift to the touch view so everything pans together.
+static void AMSharePanWithCursor(Class viewClass) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        SEL selector = @selector(setFrame:);
+        Method method = class_getInstanceMethod(viewClass, selector);
+        void (*original)(id, SEL, CGRect) = (void (*)(id, SEL, CGRect))method_getImplementation(method);
+        IMP replacement = imp_implementationWithBlock(^(UIView *view, CGRect frame) {
+            UIView *touchView = view.superview.superview;
+            if (view == gSDLView && touchView && view.window.screen == UIScreen.mainScreen) {
+                touchView.transform = CGAffineTransformMakeTranslation(0, frame.origin.y);
+                frame.origin.y = 0;
+            }
+            original(view, selector, frame);
+        });
+        class_replaceMethod(viewClass, selector, replacement, method_getTypeEncoding(method));
+    });
+}
+
 static void AMRunSyncOnMain(void (^block)(void)) {
     if ([NSThread isMainThread]) {
         block();
@@ -212,6 +232,7 @@ static void AMEmbedSDLViewOnMain(void) {
 
     gSDLWindow = window;
     gSDLView = sdlView;
+    AMSharePanWithCursor(sdlView.class);
 
     AMTrace(@"[SDL3 EMBED] Found SDL window=%p class=%@ key=%d hidden=%d interaction=%d",
           window,

@@ -190,6 +190,7 @@ add_executable(AngelAuraAmethyst
   SceneExternalDelegate.m
   SurfaceViewController.m
   SurfaceViewController+ExternalDisplay.m
+  SurfaceViewController+KeyboardPan.m
   SurfaceViewController+LogView.m
   SurfaceViewController+Navigation.m
   TrackedTextField.m

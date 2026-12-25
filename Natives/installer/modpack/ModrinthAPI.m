@@ -254,6 +254,12 @@ static NSDictionary *MRProject(NSDictionary *item, NSString *projectID) {
 
     PLProfiles *profiles = PLProfiles.current;
 
+    NSDictionary<NSString *, NSString *> *depInfo = [ModpackUtils infoForDependencies:indexDict[@"dependencies"]];
+    if (!depInfo[@"id"]) {
+        [downloader finishDownloadWithErrorString:localize(@"content.modpack.error_loader", nil)];
+        return;
+    }
+
     for (NSDictionary *indexFile in indexDict[@"files"]) {
         NSString *relativePath = indexFile[@"path"];
         if (![relativePath isKindOfClass:NSString.class] || relativePath.isAbsolutePath || [relativePath.pathComponents containsObject:@".."]) {
@@ -294,13 +300,15 @@ static NSDictionary *MRProject(NSDictionary *item, NSString *projectID) {
     [NSFileManager.defaultManager removeItemAtPath:packagePath error:nil];
 
     // Download dependency client json (if available)
-    NSDictionary<NSString *, NSString *> *depInfo = [ModpackUtils infoForDependencies:indexDict[@"dependencies"]];
     if (depInfo[@"json"]) {
         NSString *jsonPath = [NSString stringWithFormat:@"%1$s/versions/%2$@/%2$@.json", getenv("GAME_DIR"), depInfo[@"id"]];
         NSURLSessionDownloadTask *task = [downloader createDownloadTask:depInfo[@"json"] size:0 sha:nil altName:nil toPath:jsonPath];
         [task resume];
     }
     // TODO: automation for Forge
+
+    downloader.loaderVersionID = depInfo[@"id"];
+    downloader.loaderInstallerURL = depInfo[@"installer"];
 
     // Create profile
     NSString *tmpIconPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"icon.png"];

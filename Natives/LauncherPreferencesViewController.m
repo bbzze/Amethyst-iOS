@@ -307,6 +307,16 @@
                 @"icon": @"slider.horizontal.below.rectangle",
                 @"type": self.typeSwitch
             },
+            @{@"key": @"keyboard_pan",
+                @"hasDetail": @YES,
+                @"icon": @"keyboard",
+                @"type": self.typeSwitch
+            },
+            @{@"key": @"keyboard_pan_chat",
+                @"hasDetail": @YES,
+                @"icon": @"text.bubble",
+                @"type": self.typeSwitch
+            },
             @{@"key": @"press_duration",
                 @"hasDetail": @YES,
                 @"icon": @"cursorarrow.click.badge.clock",

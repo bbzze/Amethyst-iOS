@@ -1,0 +1,155 @@
+name: Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: Platforms
+        type: choice
+        options: [ios, tvos, ios + tvos, ios simulator, tvos simulator, everything]
+        default: ios
+      release:
+        description: RELEASE=1 ?
+        type: boolean
+        default: false
+      trollstore:
+        description: Also build TrollStore for iOS
+        type: boolean
+        default: false
+      runner:
+        description: Intel or Apple Silicon runner?
+        type: choice
+        options: [macos-26-intel, macos-latest]
+        default: macos-26-intel
+  push:
+    paths: ['.github/workflows/build.yml']
+
+jobs:
+  select:
+    name: Pick platforms
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - id: pick
+        env:
+          # A push has no form, so it builds iOS
+          PICK: ${{ inputs.platforms || 'ios' }}
+        run: |
+          ios='{"platform":2,"platform_name":"ios"}'
+          tvos='{"platform":3,"platform_name":"tvos"}'
+          iossim='{"platform":7,"platform_name":"iossimulator"}'
+          tvsim='{"platform":8,"platform_name":"tvossimulator"}'
+          case "$PICK" in
+            ios) list="$ios" ;;
+            tvos) list="$tvos" ;;
+            "ios + tvos") list="$ios,$tvos" ;;
+            "ios simulator") list="$iossim" ;;
+            "tvos simulator") list="$tvsim" ;;
+            everything) list="$ios,$tvos,$iossim,$tvsim" ;;
+          esac
+          echo "matrix={\"include\":[$list]}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.platform_name }}
+    needs: select
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@main
+
+      - name: Checkout submodules
+        env:
+          GIT_LFS_SKIP_SMUDGE: 1
+        run: |
+          git lfs install --skip-smudge
+          git submodule sync --recursive
+          git submodule update --init --recursive --depth 1 --jobs 8
+
+      - name: Setup Xcode
+        uses: maxim-lobanov/setup-xcode@master
+        with:
+          xcode-version: '26.5'
+
+      - name: Install tools
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: |
+          brew install make temurin@8
+          # A ready-made ldid avoids Homebrew compiling OpenSSL on Intel runners
+          case "$(uname -m)" in
+            arm64) sum=99b8c3052c188184e259b9c512f8ceb7c40ca89e44c99bb96b38c4bd635ff4df ;;
+            *) sum=d15baf446b7908b202210f3d852e8ba794c6fba4d7f83fe55f9db89b2a2ff9f6 ;;
+          esac
+          mkdir -p "$HOME/bin"
+          curl -fsSL -o "$HOME/bin/ldid" "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_$(uname -m)"
+          echo "$sum  $HOME/bin/ldid" | shasum -a 256 -c
+          chmod +x "$HOME/bin/ldid"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Get library versions
+        id: libs
+        run: echo "sha=$(git rev-parse HEAD:Natives/external/MobileGL)-$(git rev-parse HEAD:Natives/external/MobileGlues)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache MobileGL and MobileGlues
+        uses: actions/cache@v4
+        with:
+          path: prebuilt
+          key: libs-xcode26.5-platform${{ matrix.platform }}-release${{ inputs.release && '1' || '0' }}-${{ steps.libs.outputs.sha }}-${{ hashFiles('Makefile', 'Natives/patch_mobilegl.py', 'Natives/ame_overrides.cmake') }}
+
+      - name: Build
+        env:
+          RELEASE: ${{ inputs.release && '1' || '0' }}
+        run: |
+          export PATH=/opt/homebrew/bin:$PATH
+          export SLIMMED=1
+          build() { gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=${{ matrix.platform }} "$@"; }
+          case "${{ matrix.platform_name }}" in
+            ios)
+              build
+              if [ "${{ inputs.trollstore }}" == "true" ]; then build TROLLSTORE_JIT_ENT=1; fi ;;
+            tvos) build TROLLSTORE_JIT_ENT=1 ;;
+            *) build ;;
+          esac
+
+      - name: Upload ipa
+        uses: actions/upload-artifact@main
+        with:
+          name: org.angelauramc.amethyst-${{ matrix.platform_name }}.ipa
+          path: artifacts/org.angelauramc.amethyst-*-${{ matrix.platform_name }}.ipa
+          archive: false
+          if-no-files-found: ignore
+
+      - name: Upload slimmed ipa
+        uses: actions/upload-artifact@main
+        with:
+          name: org.angelauramc.amethyst.slimmed-${{ matrix.platform_name }}.ipa
+          path: artifacts/org.angelauramc.amethyst.slimmed-*-${{ matrix.platform_name }}.ipa
+          archive: false
+          if-no-files-found: ignore
+
+      - name: Upload TrollStore tipa
+        uses: actions/upload-artifact@main
+        with:
+          name: org.angelauramc.amethyst-${{ matrix.platform_name }}-trollstore.tipa
+          path: artifacts/org.angelauramc.amethyst-*-${{ matrix.platform_name }}-trollstore.tipa
+          archive: false
+          if-no-files-found: ignore
+
+      - name: Upload slimmed TrollStore tipa
+        uses: actions/upload-artifact@main
+        with:
+          name: org.angelauramc.amethyst.slimmed-${{ matrix.platform_name }}-trollstore.tipa
+          path: artifacts/org.angelauramc.amethyst.slimmed-*-${{ matrix.platform_name }}-trollstore.tipa
+          archive: false
+          if-no-files-found: ignore
+
+      - name: Upload dSYM
+        if: matrix.platform_name == 'ios'
+        uses: actions/upload-artifact@main
+        with:
+          name: AngelAuraAmethyst.dSYM
+          path: artifacts/AngelAuraAmethyst.dSYM
