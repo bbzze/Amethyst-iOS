@@ -400,7 +400,9 @@ static BOOL sMenuLockProven;
     // ANGLE sizes its drawable from bounds * contentsScale and ignores drawableSize, MoltenVK compares the two
     ame_renderer_t renderer = ame_renderer_from_name(getenv("AME_RENDERER"));
     BOOL vulkanNative = ame_renderer_is_vulkan_native(renderer) || AMVulkanNativeActive();
-    BOOL scaledByLayer = ame_renderer_uses_angle(renderer) || vulkanNative;
+    // MobileGL presents through MoltenVK, so it sizes from the layer too
+    BOOL vulkanSurface = vulkanNative || renderer == AME_RENDERER_MOBILEGL;
+    BOOL scaledByLayer = ame_renderer_uses_angle(renderer) || vulkanSurface;
     self.surfaceView.layer.contentsScale = scaledByLayer ? self.screenScale * resolutionScale : self.screenScale;
 
     physicalWidth = roundf(self.surfaceView.frame.size.width * self.screenScale);
@@ -418,7 +420,7 @@ static BOOL sMenuLockProven;
         --windowHeight;
     }
 
-    if (vulkanNative) {
+    if (vulkanSurface) {
         // must match what MoltenVK derives from the layer, see ame_vk_drawable_extent
         uint32_t w, h;
         ame_vk_drawable_extent(self.surfaceView.bounds.size.width, self.surfaceView.bounds.size.height,

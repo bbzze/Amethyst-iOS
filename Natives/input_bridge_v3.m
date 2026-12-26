@@ -299,7 +299,19 @@ void ensureGLFWBridge() {
         return;
     }
     jobject keyDownBufferJ = (*env)->GetStaticObjectField(env, vmGlfwClass, field_keyDownBuffer);
-    keyDownBuffer = (*env)->GetDirectBufferAddress(env, keyDownBufferJ);
+    if (keyDownBuffer == NULL) keyDownBuffer = (*env)->GetDirectBufferAddress(env, keyDownBufferJ);
+}
+
+static BOOL logControls(void) {
+    const char *value = getenv("AMETHYST_LOG_CONTROLS");
+    return value && !strcmp(value, "1");
+}
+
+// the game's own GLFW class hands us the buffer it reads keys from
+JNIEXPORT void JNICALL Java_org_lwjgl_glfw_GLFW_nglfwSetKeyBuffer(JNIEnv* env, jclass clazz, jobject buffer) {
+    void *address = (*env)->GetDirectBufferAddress(env, buffer);
+    if (logControls() && keyDownBuffer && keyDownBuffer != address) NSLog(@"[Keys] replaced the wrong key buffer");
+    keyDownBuffer = address;
 }
 
 jint JNI_OnLoad(JavaVM* vm, void* reserved) {
@@ -570,6 +582,7 @@ void CallbackBridge_nativeSetInputReady(BOOL inputReady) {
 }
 
 BOOL CallbackBridge_nativeSendChar(jchar codepoint /* jint codepoint */) {
+    if (logControls()) NSLog(@"[Input] character typed");
     if (AmethystSDL3InputActive()) {
         AmethystSDL3ForwardInput(AM_SDL_INPUT_CHAR, codepoint, 0, 0, 0, 0, 0);
         return YES;
@@ -587,6 +600,7 @@ BOOL CallbackBridge_nativeSendChar(jchar codepoint /* jint codepoint */) {
 }
 
 BOOL CallbackBridge_nativeSendCharMods(jchar codepoint, int mods) {
+    if (logControls()) NSLog(@"[Input] character typed mods=%d", mods);
     if (AmethystSDL3InputActive()) {
         AmethystSDL3ForwardInput(AM_SDL_INPUT_CHAR, codepoint, 0, 0, 0, 0, 0);
         return YES;
@@ -614,6 +628,12 @@ CGFloat menuCursorY = 0.5;
 int lastGameKey;
 
 void CallbackBridge_nativeSendCursorPos(char event, CGFloat x, CGFloat y) {
+    // the cursor moves constantly, so only twice a second
+    static CFAbsoluteTime lastCursorLog;
+    if (logControls() && CFAbsoluteTimeGetCurrent() - lastCursorLog > 0.5) {
+        lastCursorLog = CFAbsoluteTimeGetCurrent();
+        NSLog(@"[Input] cursor event=%d x=%.0f y=%.0f grabbed=%d", event, x, y, isGrabbing);
+    }
     if (!isGrabbing && windowHeight > 0) menuCursorY = y / windowHeight;
     if (AmethystSDL3InputActive()) {
         if (!isGrabbing && windowWidth > 0 && windowHeight > 0) {
@@ -688,6 +708,7 @@ char getKeyModifiers(int key, int action) {
 }
 
 void CallbackBridge_nativeSendKey(int key, int scancode, int action, int mods) {
+    if (logControls()) NSLog(@"[Input] key=%d action=%d mods=%d", key, action, mods);
     // always update the tracked modifiers, mouse clicks read them (shift-click)
     char trackedMods = getKeyModifiers(key, action);
     if (isGrabbing && action == 1) lastGameKey = key;
@@ -701,6 +722,7 @@ void CallbackBridge_nativeSendKey(int key, int scancode, int action, int mods) {
     if (GLFW_invoke_Key && isInputReady) {
         if (keyDownBuffer == NULL) ensureGLFWBridge();
         if (keyDownBuffer != NULL) keyDownBuffer[MAX(0, key-31)]=(jbyte)action;
+        if (logControls()) NSLog(@"[Keys] sent key=%d action=%d stored=%d", key, action, keyDownBuffer != NULL);
 
         if (isUseStackQueueCall) {
             sendData(EVENT_TYPE_KEY, key, scancode, action, mods);
@@ -718,6 +740,7 @@ void CallbackBridge_nativeSendKey(int key, int scancode, int action, int mods) {
 }
 
 void CallbackBridge_nativeSendMouseButton(int button, int action, int mods) {
+    if (logControls()) NSLog(@"[Input] mouse button=%d action=%d mods=%d", button, action, mods);
     if (AmethystSDL3InputActive()) {
         AmethystSDL3ForwardInput(AM_SDL_INPUT_BUTTON, button, action, 0, 0, 0, 0);
         return;
@@ -766,6 +789,7 @@ void CallbackBridge_nativeSendScreenSize(int width, int height) {
 }
 
 void CallbackBridge_nativeSendScroll(CGFloat xoffset, CGFloat yoffset) {
+    if (logControls()) NSLog(@"[Input] scroll x=%.2f y=%.2f", xoffset, yoffset);
     if (AmethystSDL3InputActive()) {
         AmethystSDL3ForwardInput(AM_SDL_INPUT_SCROLL, 0, 0, 0, 0, (float)xoffset, (float)yoffset);
         return;

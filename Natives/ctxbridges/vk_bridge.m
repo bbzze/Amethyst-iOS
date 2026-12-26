@@ -15,7 +15,7 @@ bool AMVulkanNativeActive(void) {
 }
 
 // resolution handling differs once the game renders through Vulkan, redo it on the main thread
-static void syncGeometry(void) {
+void AMSyncGeometry(void) {
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     dispatch_async(dispatch_get_main_queue(), ^{
         UIViewController *vc = UIWindow.mainWindow.rootViewController;
@@ -35,7 +35,7 @@ void *AMVulkanSurfaceLayer(void) {
     }
     if (!atomic_exchange_explicit(&vulkanNative, true, memory_order_acq_rel)) {
         NSLog(@"[VulkanBridge] game renders through Vulkan, syncing drawable size");
-        syncGeometry();
+        AMSyncGeometry();
     }
     return (__bridge void *)layer;
 }

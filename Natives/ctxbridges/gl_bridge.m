@@ -10,6 +10,7 @@
 #include "gl_bridge.h"
 #include "renderer_info.h"
 #include "utils.h"
+#include "vk_bridge.h"
 
 static EGLDisplay g_EglDisplay;
 static egl_library handle;
@@ -125,6 +126,9 @@ gl_render_window_t* gl_init_context(gl_render_window_t *share) {
         bindResult = handle.eglBindAPI(EGL_OPENGL_ES_API);
     }
     if (!bindResult) NSLog(@"EGLBridge: bind failed: 0x%x", handle.eglGetError());
+
+    // the renderer wasn't known yet when the screen was first sized
+    if (mobileGL) AMSyncGeometry();
 
     CALayer *layer = SurfaceViewController.surface.layer;
     CGSize drawableSize = layer.bounds.size;
