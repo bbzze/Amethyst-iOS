@@ -586,7 +586,7 @@ public class GLFW
     // private static native void nglfwSetInputReady();
     private static native void nglfwSetShowingWindow(long window);
     private static native void nglfwSetKeyBuffer(ByteBuffer buffer);
-    private static final int[] loggedKeys = new int[8];
+    private static final int[] loggedKeys = new int[GLFW_KEY_LAST + 1];
     private static final boolean LOG_CONTROLS = "1".equals(System.getenv("AMETHYST_LOG_CONTROLS"));
 
     /*
@@ -1317,9 +1317,8 @@ public class GLFW
             return GLFW_KEY_LAST;
         }
         int state = keyDownBuffer.get(Math.max(0, key-31));
-        // 340-347 are both Shifts, Ctrls, Alts and Supers
-        if (LOG_CONTROLS && key >= 340 && key <= 347 && state != loggedKeys[key - 340]) {
-            loggedKeys[key - 340] = state;
+        if (LOG_CONTROLS && key >= 0 && key <= GLFW_KEY_LAST && state != loggedKeys[key]) {
+            loggedKeys[key] = state;
             System.out.println("[Keys] game read key=" + key + " held=" + state);
         }
         return state;
