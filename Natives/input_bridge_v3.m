@@ -713,7 +713,7 @@ void CallbackBridge_nativeSendKey(int key, int scancode, int action, int mods) {
     if (GLFW_invoke_Key && isInputReady) {
         if (keyDownBuffer == NULL) ensureGLFWBridge();
         if (keyDownBuffer != NULL) keyDownBuffer[MAX(0, key-31)]=(jbyte)action;
-        if (key == GLFW_KEY_LEFT_SHIFT && logControls()) NSLog(@"[Keys] Shift action=%d stored=%d", action, keyDownBuffer != NULL);
+        if (key >= GLFW_KEY_LEFT_SHIFT && key <= GLFW_KEY_RIGHT_SUPER && logControls()) NSLog(@"[Keys] sent key=%d action=%d stored=%d", key, action, keyDownBuffer != NULL);
 
         if (isUseStackQueueCall) {
             sendData(EVENT_TYPE_KEY, key, scancode, action, mods);
