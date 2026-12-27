@@ -1,0 +1,51 @@
+diff --git a/Natives/SurfaceViewController.m b/Natives/SurfaceViewController.m
+index 0ef830c..2c18f67 100644
+--- a/Natives/SurfaceViewController.m
++++ b/Natives/SurfaceViewController.m
+@@ -402,6 +402,10 @@ static BOOL sMenuLockProven;
+     BOOL vulkanNative = ame_renderer_is_vulkan_native(renderer) || AMVulkanNativeActive();
+     // MobileGL presents through MoltenVK, so it sizes from the layer too
+     BOOL vulkanSurface = vulkanNative || renderer == AME_RENDERER_MOBILEGL;
++    // More Space zoom renders above the panel size, nativeScale is the real one (like SDL)
++    if (renderer == AME_RENDERER_MOBILEGL) {
++        self.screenScale = (self.view.window.screen ?: UIScreen.mainScreen).nativeScale;
++    }
+     BOOL scaledByLayer = ame_renderer_uses_angle(renderer) || vulkanSurface;
+     self.surfaceView.layer.contentsScale = scaledByLayer ? self.screenScale * resolutionScale : self.screenScale;
+ 
+@@ -641,7 +645,7 @@ static BOOL sMenuLockProven;
+         }
+ 
+         if (touchEvent == self.hotbarTouch && self.slideableHotbar && ![self isTouchInactive:self.hotbarTouch]) {
+-            CGFloat screenScale = [[UIScreen mainScreen] scale];
++            CGFloat screenScale = self.screenScale;
+             int slot = self.enableHotbarGestures ?
+             callback_SurfaceViewController_touchHotbar(locationInView.x * screenScale, locationInView.y * screenScale) : -1;
+             if (slot != -1 && currentHotbarSlot != slot && (event == ACTION_DOWN || currentHotbarSlot != -1)) {
+@@ -925,7 +929,7 @@ static BOOL sMenuLockProven;
+     }
+     
+     if (sender.state == UIGestureRecognizerStateRecognized && isGrabbing) {
+-        CGFloat screenScale = [[UIScreen mainScreen] scale];
++        CGFloat screenScale = self.screenScale;
+         CGPoint point = [sender locationInView:self.rootView];
+         int hotbarSlot = self.enableHotbarGestures ?
+             callback_SurfaceViewController_touchHotbar(point.x * screenScale, point.y * screenScale) : -1;
+@@ -969,7 +973,7 @@ static BOOL sMenuLockProven;
+     
+     if (!self.slideableHotbar) {
+         CGPoint location = [sender locationInView:self.rootView];
+-        CGFloat screenScale = UIScreen.mainScreen.scale;
++        CGFloat screenScale = self.screenScale;
+         currentHotbarSlot = self.enableHotbarGestures ?
+             callback_SurfaceViewController_touchHotbar(location.x * screenScale, location.y * screenScale) : -1;
+     }
+@@ -1187,7 +1191,7 @@ int touchesMovedCount;
+             continue; // handle this in a different place
+         }
+         CGPoint locationInView = [touch locationInView:self.rootView];
+-        CGFloat screenScale = [[UIScreen mainScreen] scale];
++        CGFloat screenScale = self.screenScale;
+         currentHotbarSlot = self.enableHotbarGestures ?
+             callback_SurfaceViewController_touchHotbar(locationInView.x * screenScale, locationInView.y * screenScale) : -1;
+         if ([self isTouchInactive:self.hotbarTouch] && currentHotbarSlot != -1) {

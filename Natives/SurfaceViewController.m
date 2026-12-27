@@ -386,7 +386,8 @@ static BOOL sMenuLockProven;
 
 - (void)updateSavedResolution {
     for (UIWindowScene *scene in UIApplication.sharedApplication.connectedScenes.allObjects) {
-        self.screenScale = scene.screen.scale;
+        // nativeScale is the real panel size, even with More Space zoom
+        self.screenScale = scene.screen.nativeScale;
         if (scene.session.role != UIWindowSceneSessionRoleApplication) {
             break;
         }
@@ -641,7 +642,7 @@ static BOOL sMenuLockProven;
         }
 
         if (touchEvent == self.hotbarTouch && self.slideableHotbar && ![self isTouchInactive:self.hotbarTouch]) {
-            CGFloat screenScale = [[UIScreen mainScreen] scale];
+            CGFloat screenScale = self.screenScale;
             int slot = self.enableHotbarGestures ?
             callback_SurfaceViewController_touchHotbar(locationInView.x * screenScale, locationInView.y * screenScale) : -1;
             if (slot != -1 && currentHotbarSlot != slot && (event == ACTION_DOWN || currentHotbarSlot != -1)) {
@@ -925,7 +926,7 @@ static BOOL sMenuLockProven;
     }
     
     if (sender.state == UIGestureRecognizerStateRecognized && isGrabbing) {
-        CGFloat screenScale = [[UIScreen mainScreen] scale];
+        CGFloat screenScale = self.screenScale;
         CGPoint point = [sender locationInView:self.rootView];
         int hotbarSlot = self.enableHotbarGestures ?
             callback_SurfaceViewController_touchHotbar(point.x * screenScale, point.y * screenScale) : -1;
@@ -969,7 +970,7 @@ static BOOL sMenuLockProven;
     
     if (!self.slideableHotbar) {
         CGPoint location = [sender locationInView:self.rootView];
-        CGFloat screenScale = UIScreen.mainScreen.scale;
+        CGFloat screenScale = self.screenScale;
         currentHotbarSlot = self.enableHotbarGestures ?
             callback_SurfaceViewController_touchHotbar(location.x * screenScale, location.y * screenScale) : -1;
     }
@@ -1187,7 +1188,7 @@ int touchesMovedCount;
             continue; // handle this in a different place
         }
         CGPoint locationInView = [touch locationInView:self.rootView];
-        CGFloat screenScale = [[UIScreen mainScreen] scale];
+        CGFloat screenScale = self.screenScale;
         currentHotbarSlot = self.enableHotbarGestures ?
             callback_SurfaceViewController_touchHotbar(locationInView.x * screenScale, locationInView.y * screenScale) : -1;
         if ([self isTouchInactive:self.hotbarTouch] && currentHotbarSlot != -1) {

@@ -169,8 +169,8 @@ void AmethystSDL3ApplyResolutionScale(void) {
     // MobileGL sizes its own surface
     if (view == nil || isMobileGLRenderer(getenv("AME_RENDERER"))) return;
 
-    CGFloat base = view.window.screen.scale;
-    if (base <= 0) base = UIScreen.mainScreen.scale;
+    CGFloat base = view.window.screen.nativeScale;
+    if (base <= 0) base = UIScreen.mainScreen.nativeScale;
     CGFloat scale = base * (resolutionScale > 0 ? resolutionScale : 1.0);
     if (fabs(view.layer.contentsScale - scale) < 0.001) return;
 
