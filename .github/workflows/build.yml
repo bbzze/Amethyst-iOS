@@ -61,13 +61,30 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@main
 
+      - name: Get library versions
+        id: libs
+        run: echo "sha=$(git rev-parse HEAD:Natives/external/MobileGL)-$(git rev-parse HEAD:Natives/external/MobileGlues)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache MobileGL and MobileGlues
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: prebuilt
+          key: libs-xcode26.5-platform${{ matrix.platform }}-release${{ inputs.release && '1' || '0' }}-${{ steps.libs.outputs.sha }}-${{ hashFiles('Makefile', 'Natives/patch_mobilegl.py', 'Natives/ame_overrides.cmake') }}
+
       - name: Checkout submodules
         env:
           GIT_LFS_SKIP_SMUDGE: 1
+          CACHED: ${{ steps.cache.outputs.cache-hit }}
         run: |
           git lfs install --skip-smudge
           git submodule sync --recursive
-          git submodule update --init --recursive --depth 1 --jobs 8
+          paths=$(git config -f .gitmodules --get-regexp 'path$' | awk '{print $2}')
+          # The two big ones are only needed when they have to be compiled
+          if [ "$CACHED" = "true" ]; then
+            paths=$(echo "$paths" | grep -vE '/(MobileGL|MobileGlues)$')
+          fi
+          git submodule update --init --recursive --depth 1 --jobs 8 -- $paths
 
       - name: Setup Xcode
         uses: maxim-lobanov/setup-xcode@master
@@ -89,16 +106,6 @@ jobs:
           echo "$sum  $HOME/bin/ldid" | shasum -a 256 -c
           chmod +x "$HOME/bin/ldid"
           echo "$HOME/bin" >> "$GITHUB_PATH"
-
-      - name: Get library versions
-        id: libs
-        run: echo "sha=$(git rev-parse HEAD:Natives/external/MobileGL)-$(git rev-parse HEAD:Natives/external/MobileGlues)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache MobileGL and MobileGlues
-        uses: actions/cache@v4
-        with:
-          path: prebuilt
-          key: libs-xcode26.5-platform${{ matrix.platform }}-release${{ inputs.release && '1' || '0' }}-${{ steps.libs.outputs.sha }}-${{ hashFiles('Makefile', 'Natives/patch_mobilegl.py', 'Natives/ame_overrides.cmake') }}
 
       - name: Build
         env:
