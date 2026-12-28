@@ -1,0 +1,69 @@
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index 038deb6..ce106f2 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -126,7 +126,7 @@ jobs:
+         uses: actions/upload-artifact@main
+         with:
+           name: org.angelauramc.amethyst-${{ matrix.platform_name }}.ipa
+-          path: artifacts/org.angelauramc.amethyst-*-${{ matrix.platform_name }}.ipa
++          path: artifacts/org.angelauramc.amethyst-${{ matrix.platform_name }}.ipa
+           archive: false
+           if-no-files-found: ignore
+ 
+@@ -134,7 +134,7 @@ jobs:
+         uses: actions/upload-artifact@main
+         with:
+           name: org.angelauramc.amethyst.slimmed-${{ matrix.platform_name }}.ipa
+-          path: artifacts/org.angelauramc.amethyst.slimmed-*-${{ matrix.platform_name }}.ipa
++          path: artifacts/org.angelauramc.amethyst.slimmed-${{ matrix.platform_name }}.ipa
+           archive: false
+           if-no-files-found: ignore
+ 
+@@ -142,7 +142,7 @@ jobs:
+         uses: actions/upload-artifact@main
+         with:
+           name: org.angelauramc.amethyst-${{ matrix.platform_name }}-trollstore.tipa
+-          path: artifacts/org.angelauramc.amethyst-*-${{ matrix.platform_name }}-trollstore.tipa
++          path: artifacts/org.angelauramc.amethyst-${{ matrix.platform_name }}-trollstore.tipa
+           archive: false
+           if-no-files-found: ignore
+ 
+@@ -150,7 +150,7 @@ jobs:
+         uses: actions/upload-artifact@main
+         with:
+           name: org.angelauramc.amethyst.slimmed-${{ matrix.platform_name }}-trollstore.tipa
+-          path: artifacts/org.angelauramc.amethyst.slimmed-*-${{ matrix.platform_name }}-trollstore.tipa
++          path: artifacts/org.angelauramc.amethyst.slimmed-${{ matrix.platform_name }}-trollstore.tipa
+           archive: false
+           if-no-files-found: ignore
+ 
+diff --git a/Makefile b/Makefile
+index 4107841..6f8332a 100644
+--- a/Makefile
++++ b/Makefile
+@@ -169,10 +169,10 @@ METHOD_PACKAGE = \
+ 		IPA_SUFFIX=".ipa"; \
+ 	fi; \
+ 	if [ '$(SLIMMED_ONLY)' = '0' ]; then \
+-		zip --symlinks -r $(OUTPUTDIR)/org.angelauramc.amethyst-$(VERSION)-$(PLATFORM_NAME)$$IPA_SUFFIX Payload; \
++		zip --symlinks -r $(OUTPUTDIR)/org.angelauramc.amethyst-$(PLATFORM_NAME)$$IPA_SUFFIX Payload; \
+ 	fi; \
+ 	if [ '$(SLIMMED)' = '1' ] || [ '$(SLIMMED_ONLY)' = '1' ]; then \
+-		zip --symlinks -r $(OUTPUTDIR)/org.angelauramc.amethyst.slimmed-$(VERSION)-$(PLATFORM_NAME)$$IPA_SUFFIX Payload --exclude='Payload/AngelAuraAmethyst.app/java_runtimes/*'; \
++		zip --symlinks -r $(OUTPUTDIR)/org.angelauramc.amethyst.slimmed-$(PLATFORM_NAME)$$IPA_SUFFIX Payload --exclude='Payload/AngelAuraAmethyst.app/java_runtimes/*'; \
+ 	fi
+ 
+ # Copies JavaApp/build jars into $(2)/libs, LWJGL ones into their native subfolder.
+@@ -543,9 +543,9 @@ deploy:
+ 		else \
+ 			$(call METHOD_PACKAGE); \
+ 			if [ '$(SLIMMED_ONLY)' = '0' ]; then \
+-				open $(OUTPUTDIR)/org.angelauramc.amethyst-$(VERSION)-$(PLATFORM_NAME).ipa; \
++				open $(OUTPUTDIR)/org.angelauramc.amethyst-$(PLATFORM_NAME).ipa; \
+ 			else \
+-				open $(OUTPUTDIR)/org.angelauramc.amethyst.slimmed-$(VERSION)-$(PLATFORM_NAME).ipa; \
++				open $(OUTPUTDIR)/org.angelauramc.amethyst.slimmed-$(PLATFORM_NAME).ipa; \
+ 			fi; \
+ 		fi \
+ 	else \

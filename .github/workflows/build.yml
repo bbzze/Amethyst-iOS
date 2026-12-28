@@ -126,7 +126,7 @@ jobs:
         uses: actions/upload-artifact@main
         with:
           name: org.angelauramc.amethyst-${{ matrix.platform_name }}.ipa
-          path: artifacts/org.angelauramc.amethyst-*-${{ matrix.platform_name }}.ipa
+          path: artifacts/org.angelauramc.amethyst-${{ matrix.platform_name }}.ipa
           archive: false
           if-no-files-found: ignore
 
@@ -134,7 +134,7 @@ jobs:
         uses: actions/upload-artifact@main
         with:
           name: org.angelauramc.amethyst.slimmed-${{ matrix.platform_name }}.ipa
-          path: artifacts/org.angelauramc.amethyst.slimmed-*-${{ matrix.platform_name }}.ipa
+          path: artifacts/org.angelauramc.amethyst.slimmed-${{ matrix.platform_name }}.ipa
           archive: false
           if-no-files-found: ignore
 
@@ -142,7 +142,7 @@ jobs:
         uses: actions/upload-artifact@main
         with:
           name: org.angelauramc.amethyst-${{ matrix.platform_name }}-trollstore.tipa
-          path: artifacts/org.angelauramc.amethyst-*-${{ matrix.platform_name }}-trollstore.tipa
+          path: artifacts/org.angelauramc.amethyst-${{ matrix.platform_name }}-trollstore.tipa
           archive: false
           if-no-files-found: ignore
 
@@ -150,7 +150,7 @@ jobs:
         uses: actions/upload-artifact@main
         with:
           name: org.angelauramc.amethyst.slimmed-${{ matrix.platform_name }}-trollstore.tipa
-          path: artifacts/org.angelauramc.amethyst.slimmed-*-${{ matrix.platform_name }}-trollstore.tipa
+          path: artifacts/org.angelauramc.amethyst.slimmed-${{ matrix.platform_name }}-trollstore.tipa
           archive: false
           if-no-files-found: ignore
 
