@@ -76,12 +76,17 @@ void JITHelperStart(void (^failed)(NSString *)) {
     };
 
     [helper setRequestCancellationBlock:^(NSUUID *uuid, NSError *reason) {
+        NSLog(@"[JITHelper] failed: %@", reason.localizedDescription);
         fail(reason.localizedDescription);
     }];
     [helper setRequestInterruptionBlock:^(NSUUID *uuid) {
+        NSLog(@"[JITHelper] interrupted");
         fail(localize(@"jit.error.stopped", nil));
     }];
     [helper setRequestCompletionBlock:^(NSUUID *uuid, NSArray *items) {
+        for (NSExtensionItem *result in items) {
+            NSLog(@"[JITHelper] finished: %@", [result.userInfo[@"log"] componentsJoinedByString:@" | "]);
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!isJITEnabled(false)) fail(localize(@"jit.error.stopped", nil));
         });
