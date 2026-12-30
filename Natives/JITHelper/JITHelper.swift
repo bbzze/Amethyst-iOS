@@ -9,11 +9,13 @@ final class JITHelperHandler: NSObject, NSExtensionRequestHandling {
             var lines: [String] = []
             let log: (String) -> Void = { line in
                 NSLog("[JITHelper] %@", line)
-                lines = Array((lines + [line]).suffix(5))
+                lines = Array((lines + [line]).suffix(8))
             }
             do {
                 try Self.enableJIT(context, log: log)
-                context.completeRequest(returningItems: nil, completionHandler: nil)
+                let item = NSExtensionItem()
+                item.userInfo = ["log": lines]
+                context.completeRequest(returningItems: [item], completionHandler: nil)
             } catch {
                 let text = ([error.localizedDescription] + lines).joined(separator: "\n")
                 context.cancelRequest(withError: NSError(domain: "AmethystJIT", code: 1,

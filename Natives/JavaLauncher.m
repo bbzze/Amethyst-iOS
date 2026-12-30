@@ -394,6 +394,8 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         }
     }
     margv[++margc] = [NSString stringWithFormat:@"-Dpojav.lwjglVersion=%@", lwjgl.folder].UTF8String;
+    // java.io and java.nio must agree on where relative paths point
+    [fm changeCurrentDirectoryPath:gameDir];
     margv[++margc] = [NSString stringWithFormat:@"-Duser.dir=%@", gameDir].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Duser.home=%s", getenv("AME_HOME")].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Duser.timezone=%@", NSTimeZone.localTimeZone.name].UTF8String;

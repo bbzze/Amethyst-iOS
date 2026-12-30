@@ -1,3 +1,4 @@
+// Modified for Amethyst: 64-bit page addresses, per-page error check, retry.
 import Foundation
 import JavaScriptCore
 @_implementationOnly import idevice
@@ -5,8 +6,10 @@ import JavaScriptCore
 final class ScriptRunner {
 
     private static let jitPageSize: UInt64 = 16384
-    private static let jitPageCommandLength = 19
+    private static let jitAddressDigits = 16
+    private static let jitPageCommandLength = 26
     private static let commandsPerBatch = 128
+    private static let maxBlessAttempts = 3
 
     private let targetPID: Int32
     private let debugProxy: OpaquePointer
@@ -73,11 +76,27 @@ final class ScriptRunner {
     private func prepareMemoryRegion(_ address: UInt64, length: UInt64) -> String? {
         guard length > 0 else { return "OK" }
         let pageCount = Int((length - 1) / Self.jitPageSize + 1)
+        var pending = Array(0..<pageCount)
 
-        let commandBuffer = Self.makeBlessCommands(startAddress: address, pageCount: pageCount)
+        for attempt in 1...Self.maxBlessAttempts {
+            guard let rejected = blessPages(pending, startAddress: address) else { return nil }
+            if rejected.isEmpty {
+                progress("Blessed \(pageCount) JIT page(s) at 0x\(String(address, radix: 16)) (attempt \(attempt))")
+                return "OK"
+            }
+            progress("\(rejected.count) of \(pageCount) JIT page(s) rejected at 0x\(String(address, radix: 16)) (attempt \(attempt))")
+            pending = rejected
+        }
+        progress("Giving up on \(pending.count) JIT page(s)")
+        return "OK"
+    }
 
-        for batchStart in stride(from: 0, to: pageCount, by: Self.commandsPerBatch) {
-            let commandsInBatch = min(Self.commandsPerBatch, pageCount - batchStart)
+    private func blessPages(_ pages: [Int], startAddress: UInt64) -> [Int]? {
+        let commandBuffer = Self.makeBlessCommands(startAddress: startAddress, pages: pages)
+        var rejected: [Int] = []
+
+        for batchStart in stride(from: 0, to: pages.count, by: Self.commandsPerBatch) {
+            let commandsInBatch = min(Self.commandsPerBatch, pages.count - batchStart)
             let byteOffset = batchStart * Self.jitPageCommandLength
             let byteCount = commandsInBatch * Self.jitPageCommandLength
 
@@ -90,10 +109,11 @@ final class ScriptRunner {
                 return nil
             }
 
-            for _ in 0..<commandsInBatch {
+            for offset in 0..<commandsInBatch {
                 var response: UnsafeMutablePointer<CChar>?
                 let readError = debug_proxy_read_response(debugProxy, &response)
                 if let response {
+                    if Self.isErrorReply(String(cString: response)) { rejected.append(pages[batchStart + offset]) }
                     idevice_string_free(response)
                 }
                 if let readError {
@@ -102,9 +122,14 @@ final class ScriptRunner {
                 }
             }
         }
+        return rejected
+    }
 
-        progress("Blessed \(pageCount) JIT page(s) at 0x\(String(address, radix: 16))")
-        return "OK"
+    private static func isErrorReply(_ reply: String) -> Bool {
+        let body = reply.drop(while: { $0 == "$" })
+        let characters = Array(body.prefix(3))
+        return characters.count == 3 && characters[0] == "E"
+            && characters[1].isHexDigit && characters[2].isHexDigit
     }
 
     private func recordExecutionError(_ error: StikJITError) {
@@ -114,31 +139,31 @@ final class ScriptRunner {
         }
     }
 
-    private static func makeBlessCommands(startAddress: UInt64, pageCount: Int) -> [UInt8] {
-        var buffer = [UInt8](repeating: 0, count: pageCount * jitPageCommandLength)
+    private static func makeBlessCommands(startAddress: UInt64, pages: [Int]) -> [UInt8] {
+        var buffer = [UInt8](repeating: 0, count: pages.count * jitPageCommandLength)
 
-        for page in 0..<pageCount {
+        for (index, page) in pages.enumerated() {
             let pageAddress = startAddress + UInt64(page) * jitPageSize
-            let start = page * jitPageCommandLength
+            let start = index * jitPageCommandLength
 
             buffer[start + 0] = UInt8(ascii: "$")
             buffer[start + 1] = UInt8(ascii: "M")
             writeHexAddress(pageAddress, into: &buffer, at: start + 2)
-            buffer[start + 11] = UInt8(ascii: ",")
-            buffer[start + 12] = UInt8(ascii: "1")
-            buffer[start + 13] = UInt8(ascii: ":")
-            buffer[start + 14] = UInt8(ascii: "6")
-            buffer[start + 15] = UInt8(ascii: "9")
-            buffer[start + 16] = UInt8(ascii: "#")
-            writeChecksum(into: &buffer, bodyStart: start + 1, hashIndex: start + 16)
+            buffer[start + 18] = UInt8(ascii: ",")
+            buffer[start + 19] = UInt8(ascii: "1")
+            buffer[start + 20] = UInt8(ascii: ":")
+            buffer[start + 21] = UInt8(ascii: "6")
+            buffer[start + 22] = UInt8(ascii: "9")
+            buffer[start + 23] = UInt8(ascii: "#")
+            writeChecksum(into: &buffer, bodyStart: start + 1, hashIndex: start + 23)
         }
 
         return buffer
     }
 
     private static func writeHexAddress(_ address: UInt64, into buffer: inout [UInt8], at index: Int) {
-        for nibble in 0..<9 {
-            let shift = UInt64((8 - nibble) * 4)
+        for nibble in 0..<jitAddressDigits {
+            let shift = UInt64((jitAddressDigits - 1 - nibble) * 4)
             buffer[index + nibble] = hexDigit(UInt8((address >> shift) & 0xf))
         }
     }
