@@ -1,15 +1,13 @@
-name: Development build
+name: Build
 
 on:
   push:
-    branches-ignore:
-      - 'l10n_main'
   workflow_dispatch:
     inputs:
       mac:
         description: 'Mac to build on'
         type: choice
-        default: arm
+        default: intel
         options:
           - arm
           - intel
@@ -23,7 +21,7 @@ on:
 
 jobs:
   build:
-    name: Development build
+    name: Build
     strategy:
       matrix:
         include:
@@ -110,28 +108,28 @@ jobs:
       - name: Upload regular ipa
         uses: actions/upload-artifact@v7
         with:
-          name: org.angelauramc.amethyst-${{ matrix.platform_name }}-${{ env.BUILD_TYPE }}.ipa
           path: artifacts/org.angelauramc.amethyst-*-${{ matrix.platform_name }}.ipa
+          archive: false
 
       - name: Upload regular tipa
         uses: actions/upload-artifact@v7
         with:
-          name: org.angelauramc.amethyst-${{ matrix.platform_name }}-${{ env.BUILD_TYPE }}-trollstore.tipa
           path: artifacts/org.angelauramc.amethyst-*-${{ matrix.platform_name }}-trollstore.tipa
+          archive: false
 
       - name: Upload slimmed ipa
         uses: actions/upload-artifact@v7
         with:
-          name: org.angelauramc.amethyst.slimmed-${{ matrix.platform_name }}-${{ env.BUILD_TYPE }}.ipa
           path: artifacts/org.angelauramc.amethyst.slimmed-*-${{ matrix.platform_name }}.ipa
+          archive: false
 
       - name: Upload slimmed tipa
         uses: actions/upload-artifact@v7
         with:
-          name: org.angelauramc.amethyst.slimmed-${{ matrix.platform_name }}-${{ env.BUILD_TYPE }}-trollstore.tipa
           path: artifacts/org.angelauramc.amethyst.slimmed-*-${{ matrix.platform_name }}-trollstore.tipa
+          archive: false
 
-      - name: Upload PojavLauncher.dSYM
+      - name: Upload AngelAuraAmethyst.dSYM
         uses: actions/upload-artifact@v7
         if: matrix.platform_name == 'ios'
         with:
