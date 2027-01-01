@@ -1,0 +1,137 @@
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      mac:
+        description: 'Mac to build on'
+        type: choice
+        default: intel
+        options:
+          - arm
+          - intel
+      release:
+        description: 'RELEASE (1 = optimized build)'
+        type: choice
+        default: '0'
+        options:
+          - '0'
+          - '1'
+
+jobs:
+  build:
+    name: Build
+    strategy:
+      matrix:
+        include:
+          - platform: 2
+            platform_name: ios
+
+    runs-on: ${{ inputs.mac == 'intel' && 'macos-26-intel' || 'macos-26' }}
+    env:
+      # Push builds have no inputs, so they use RELEASE=0
+      RELEASE: ${{ inputs.release || '0' }}
+      BUILD_TYPE: ${{ inputs.release == '1' && 'release' || 'debug' }}
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 500M
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Get submodule versions
+        id: submodule-versions
+        run: echo "hash=$(git ls-tree -r HEAD Natives/external | grep ' commit ' | shasum | cut -c 1-40)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache submodules
+        uses: actions/cache@v6
+        with:
+          path: .git/modules
+          key: submodules-${{ steps.submodule-versions.outputs.hash }}
+          restore-keys: submodules-
+
+      - name: Checkout repository submodules
+        run: |
+          # Skip perfetto, MobileGlues only uses it for profiling
+          git -c submodule.src/main/cpp/3rdparty/perfetto.update=none submodule update --init --recursive --depth 1
+
+      - name: Get Java runtime versions
+        id: jre-versions
+        run: |
+          urls=$(grep -o "https://assets.angelauramc.dev/openjdk/[^']*" Makefile)
+          headers=$(for url in $urls; do curl -fsSIL "$url" | grep -iE '^(etag|last-modified|content-length):' || true; done)
+          echo "hash=$(echo "$urls $headers" | shasum | cut -c 1-40)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Java runtimes
+        uses: actions/cache@v6
+        with:
+          path: depends/java-*-openjdk
+          key: jre-${{ steps.jre-versions.outputs.hash }}
+
+      - name: Cache compiled files
+        uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ccache-${{ runner.arch }}-${{ env.BUILD_TYPE }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ runner.arch }}-${{ env.BUILD_TYPE }}-
+
+      - name: Set up Java 8
+        uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: '8'
+          cache-jdk: true
+
+      - name: Install build tools
+        run: brew install ccache ldid-procursus make
+
+      - name: Build for ${{ matrix.platform_name }}
+        run: |
+          export PATH=/opt/homebrew/bin:$PATH
+          export SLIMMED=1
+          export BOOTJDK=$JAVA_HOME/bin
+          if [ "${{ matrix.platform_name }}" == "ios" ]; then
+            # Build ipa and tipa for iOS
+            gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=${{ matrix.platform }}
+            gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=${{ matrix.platform }} TROLLSTORE_JIT_ENT=1
+          elif [ "${{ matrix.platform_name }}" == "tvos" ]; then
+            # Build tipa only for tvOS
+            gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=${{ matrix.platform }} TROLLSTORE_JIT_ENT=1
+          else
+            # Build ipa only for everything else
+            gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=${{ matrix.platform }}
+          fi
+
+      - name: Upload regular ipa
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/org.angelauramc.amethyst-*-${{ matrix.platform_name }}.ipa
+          archive: false
+
+      - name: Upload regular tipa
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/org.angelauramc.amethyst-*-${{ matrix.platform_name }}-trollstore.tipa
+          archive: false
+
+      - name: Upload slimmed ipa
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/org.angelauramc.amethyst.slimmed-*-${{ matrix.platform_name }}.ipa
+          archive: false
+
+      - name: Upload slimmed tipa
+        uses: actions/upload-artifact@v7
+        with:
+          path: artifacts/org.angelauramc.amethyst.slimmed-*-${{ matrix.platform_name }}-trollstore.tipa
+          archive: false
+
+      - name: Upload AngelAuraAmethyst.dSYM
+        uses: actions/upload-artifact@v7
+        if: matrix.platform_name == 'ios'
+        with:
+          name: AngelAuraAmethyst-${{ env.BUILD_TYPE }}.dSYM
+          path: artifacts/AngelAuraAmethyst.dSYM
