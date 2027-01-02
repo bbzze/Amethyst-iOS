@@ -56,13 +56,20 @@ jobs:
       - name: Checkout repository submodules
         run: |
           # Skip perfetto, MobileGlues only uses it for profiling
-          git -c submodule.src/main/cpp/3rdparty/perfetto.update=none submodule update --init --recursive --depth 1
+          # Two paths as MobileGlues 2.0.1 moved it
+          git -c submodule.src/main/cpp/3rdparty/perfetto.update=none \
+            -c submodule.MobileGlues-cpp/3rdparty/perfetto.update=none \
+            submodule update --init --recursive --depth 1
 
       - name: Get Java runtime versions
         id: jre-versions
         run: |
           urls=$(grep -o "https://assets.angelauramc.dev/openjdk/[^']*" Makefile)
-          headers=$(for url in $urls; do curl -fsSIL "$url" | grep -iE '^(etag|last-modified|content-length):' || true; done)
+          # If the server doesn't answer, let the cache step use the last saved Java
+          headers=$(for url in $urls; do
+            info=$(curl -fsSIL --retry 3 --retry-all-errors "$url") || echo "fallback=jre-" >> "$GITHUB_OUTPUT"
+            echo "$info" | grep -iE '^(etag|last-modified|content-length):' || true
+          done)
           echo "hash=$(echo "$urls $headers" | shasum | cut -c 1-40)" >> "$GITHUB_OUTPUT"
 
       - name: Cache Java runtimes
@@ -70,6 +77,7 @@ jobs:
         with:
           path: depends/java-*-openjdk
           key: jre-${{ steps.jre-versions.outputs.hash }}
+          restore-keys: ${{ steps.jre-versions.outputs.fallback }}
 
       - name: Cache compiled files
         uses: actions/cache@v6
