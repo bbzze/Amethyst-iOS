@@ -151,6 +151,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     BOOL launchJar = NO;
     NSString *gameDir;
     NSString *defaultJRETag;
+    NSString *lwjglFolder = @"lwjgl-3.3.3";
     NSCAssert(launchTarget, @"Unexpected nil launchTarget");
     if ([launchTarget isKindOfClass:NSDictionary.class]) {
         // Get preferred Java version from current profile
@@ -168,6 +169,13 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
         } else {
             defaultJRETag = @"1_17_newer";
         }
+
+        // 26.1+ asks for LWJGL 3.4.x in its version json
+        NSString *lwjglVersion = launchTarget[@"lwjglVersion"];
+        if (lwjglVersion && [lwjglVersion compare:@"3.4" options:NSNumericSearch] != NSOrderedAscending) {
+            lwjglFolder = @"lwjgl-3.4.1";
+        }
+        NSLog(@"[JavaLauncher] Using LWJGL from %@", lwjglFolder);
 
         // Setup RENDERER
         NSString *renderer = [PLProfiles resolveKeyForCurrentProfile:@"renderer"];
@@ -239,6 +247,10 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     margv[++margc] = "-Xms128M";
     margv[++margc] = [NSString stringWithFormat:@"-Xmx%dM", allocmem].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Djava.library.path=%@/Frameworks", NSBundle.mainBundle.bundlePath].UTF8String;
+    // Search the 3.4.1 natives first, Frameworks has the 3.3.3 ones
+    if ([lwjglFolder isEqualToString:@"lwjgl-3.4.1"]) {
+        margv[++margc] = [NSString stringWithFormat:@"-Dorg.lwjgl.librarypath=%@/Frameworks/lwjgl34", NSBundle.mainBundle.bundlePath].UTF8String;
+    }
     margv[++margc] = [NSString stringWithFormat:@"-Duser.dir=%@", gameDir].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Duser.home=%s", getenv("AME_HOME")].UTF8String;
     margv[++margc] = [NSString stringWithFormat:@"-Duser.timezone=%@", NSTimeZone.localTimeZone.name].UTF8String;
@@ -358,7 +370,7 @@ int launchJVM(NSString *username, id launchTarget, int width, int height, int mi
     init_loadCustomJvmFlags(&margc, (const char **)margv);
     NSLog(@"[Init] Found JLI lib");
 
-    NSString *classpath = [NSString stringWithFormat:@"%@/*", librariesPath];
+    NSString *classpath = [NSString stringWithFormat:@"%@/*:%@/%@/*", librariesPath, librariesPath, lwjglFolder];
     if (launchJar) {
         classpath = [classpath stringByAppendingFormat:@":%@", launchTarget];
     }

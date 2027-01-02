@@ -80,6 +80,10 @@
 
         NSString *versionStr = [library[@"name"] componentsSeparatedByString:@":"][2];
         NSArray<NSString *> *version = [versionStr componentsSeparatedByString:@"."];
+        if ([library[@"name"] hasPrefix:@"org.lwjgl:lwjgl:"]) {
+            // JavaLauncher picks the LWJGL folder from this
+            json[@"lwjglVersion"] = versionStr;
+        }
         if ([library[@"name"] hasPrefix:@"net.java.dev.jna:jna:"]) {
             // Special handling for LabyMod 1.8.9 and Forge 1.12.2(?)
             // we have libjnidispatch 5.13.0 in Frameworks directory

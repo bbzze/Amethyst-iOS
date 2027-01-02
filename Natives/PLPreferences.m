@@ -56,7 +56,8 @@
                 }.mutableCopy,
                 @"8": @"internal",
                 @"17": @"internal",
-                @"21": @"internal"
+                @"21": @"internal",
+                @"25": @"internal"
             }.mutableCopy,
             @"java_args": @"",
             @"env_variables": @"",
@@ -179,6 +180,13 @@
             NSDebugLog(@"[PLPreferences] Set default vaule: %@: %@", key, value);
             pref[section][key] = value;
         }
+    }
+
+    // Existing installs don't have the Java 25 entry yet
+    if (pref[@"java"][@"java_homes"] && !pref[@"java"][@"java_homes"][@"25"]) {
+        NSMutableDictionary *javaHomes = [pref[@"java"][@"java_homes"] mutableCopy];
+        javaHomes[@"25"] = @"internal";
+        pref[@"java"][@"java_homes"] = javaHomes;
     }
     return pref;
 }
